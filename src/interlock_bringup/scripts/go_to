@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Muddassir Lateef
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Send the forklift to a named location and wait for the result."""
+
+import math
+from pathlib import Path
+import sys
+
+from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
+from nav2_msgs.action import NavigateToPose
+import rclpy
+from rclpy.action import ActionClient
+import yaml
+
+
+def main():
+    """Navigate to the location named on the command line."""
+    layout = Path(get_package_share_directory('interlock_gazebo'), 'config', 'warehouse.yaml')
+    locations = yaml.safe_load(layout.read_text())['locations']
+    if len(sys.argv) != 2 or sys.argv[1] not in locations:
+        sys.exit(f'usage: go_to <{"|".join(locations)}>')
+    pose = locations[sys.argv[1]]
+
+    rclpy.init()
+    node = rclpy.create_node('go_to')
+    client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
+    if not client.wait_for_server(timeout_sec=10.0):
+        sys.exit('Nav2 is not running')
+    goal = NavigateToPose.Goal()
+    goal.pose.header.frame_id = 'map'
+    goal.pose.pose.position.x = pose['x']
+    goal.pose.pose.position.y = pose['y']
+    goal.pose.pose.orientation.z = math.sin(pose['yaw'] / 2)
+    goal.pose.pose.orientation.w = math.cos(pose['yaw'] / 2)
+    sent = client.send_goal_async(goal)
+    rclpy.spin_until_future_complete(node, sent)
+    handle = sent.result()
+    if not handle.accepted:
+        sys.exit('goal rejected')
+    result = handle.get_result_async()
+    try:
+        rclpy.spin_until_future_complete(node, result)
+    except KeyboardInterrupt:
+        cancel = handle.cancel_goal_async()
+        rclpy.spin_until_future_complete(node, cancel, timeout_sec=5.0)
+        sys.exit('cancelled')
+    if result.result().status != GoalStatus.STATUS_SUCCEEDED:
+        sys.exit(f'failed: status {result.result().status}')
+    print(f'arrived at {sys.argv[1]}')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,22 @@
+# colcon
+/build/
+/install/
+/log/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# editors
+.vscode/
+.idea/
+
+# Rosbags are deliberately NOT ignored: published bags are the evidence for
+# every number in the README. How they are hosted is decided in Phase 4.

@@ -1,0 +1,7 @@
+# Developed on Windows, run on Linux: keep LF everywhere.
+* text=auto eol=lf
+*.mcap binary
+*.db3 binary
+*.png binary
+*.stl binary
+*.dae text eol=lf

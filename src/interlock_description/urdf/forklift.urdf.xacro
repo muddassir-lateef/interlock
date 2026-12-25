@@ -1,0 +1,246 @@
+<?xml version="1.0"?>
+<!--
+  Counterbalanced forklift AMR. x is forward, towards the fork.
+  base_footprint is on the floor, midway between the drive wheels.
+  fork_joint is zero with the tines lowered (0.03 m to 0.07 m above the floor).
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="forklift">
+  <xacro:arg name="controllers_file"
+    default="$(find interlock_description)/config/controllers.yaml"/>
+
+  <xacro:property name="wheel_radius" value="0.15"/>
+  <xacro:property name="wheel_separation" value="0.66"/>
+  <xacro:property name="fork_travel" value="1.5"/>
+  <xacro:property name="fork_speed" value="0.2"/>
+  <xacro:property name="fork_acceleration" value="0.4"/>
+
+  <material name="body"><color rgba="0.95 0.65 0.10 1"/></material>
+  <material name="steel"><color rgba="0.25 0.27 0.30 1"/></material>
+  <material name="sensor"><color rgba="0.10 0.10 0.60 1"/></material>
+
+  <xacro:macro name="box_inertial" params="mass x y z xyz:='0 0 0'">
+    <inertial>
+      <origin xyz="${xyz}"/>
+      <mass value="${mass}"/>
+      <inertia ixx="${mass/12*(y*y+z*z)}" iyy="${mass/12*(x*x+z*z)}" izz="${mass/12*(x*x+y*y)}"
+        ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="box" params="size xyz material">
+    <visual>
+      <origin xyz="${xyz}"/>
+      <geometry><box size="${size}"/></geometry>
+      <material name="${material}"/>
+    </visual>
+    <collision>
+      <origin xyz="${xyz}"/>
+      <geometry><box size="${size}"/></geometry>
+    </collision>
+  </xacro:macro>
+
+  <link name="base_footprint"/>
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+  </joint>
+
+  <!-- The mass sits well behind the wheels, as the counterweight for the load. -->
+  <link name="base_link">
+    <xacro:box_inertial mass="350" x="1.2" y="0.55" z="0.4" xyz="-0.35 0 0.3"/>
+    <xacro:box size="1.15 0.54 0.45" xyz="-0.325 0 0.375" material="body"/>
+    <xacro:box size="0.45 0.74 0.40" xyz="-0.675 0 0.35" material="body"/>
+  </link>
+
+  <link name="mast_link">
+    <xacro:box_inertial mass="40" x="0.08" y="0.5" z="1.9"/>
+    <xacro:box size="0.08 0.06 1.9" xyz="0 0.22 0" material="steel"/>
+    <xacro:box size="0.08 0.06 1.9" xyz="0 -0.22 0" material="steel"/>
+    <xacro:box size="0.08 0.50 0.06" xyz="0 0 0.92" material="steel"/>
+  </link>
+  <joint name="mast_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="mast_link"/>
+    <origin xyz="0.30 0 1.10"/>
+  </joint>
+
+  <!-- Origin at tine height, at the heel of the fork. -->
+  <link name="fork_link">
+    <xacro:box_inertial mass="30" x="0.6" y="0.5" z="0.3" xyz="0.25 0 0.1"/>
+    <xacro:box size="0.05 0.50 0.40" xyz="0.025 0 0.20" material="steel"/>
+    <xacro:box size="1.00 0.12 0.04" xyz="0.50 0.18 0" material="steel"/>
+    <xacro:box size="1.00 0.12 0.04" xyz="0.50 -0.18 0" material="steel"/>
+  </link>
+  <joint name="fork_joint" type="prismatic">
+    <parent link="mast_link"/>
+    <child link="fork_link"/>
+    <origin xyz="0.07 0 -1.05"/>
+    <axis xyz="0 0 1"/>
+    <!-- Mechanical stops, just outside the travel the actuator will command. -->
+    <limit lower="-0.02" upper="${fork_travel + 0.02}" effort="4000" velocity="0.5"/>
+  </joint>
+  <link name="fork_tip"/>
+  <joint name="fork_tip_joint" type="fixed">
+    <parent link="fork_link"/>
+    <child link="fork_tip"/>
+    <origin xyz="1.0 0 0"/>
+  </joint>
+
+  <xacro:macro name="wheel" params="side y">
+    <link name="${side}_wheel">
+      <inertial>
+        <mass value="8"/>
+        <inertia ixx="0.05" iyy="0.09" izz="0.05" ixy="0" ixz="0" iyz="0"/>
+      </inertial>
+      <visual>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="0.08"/></geometry>
+        <material name="steel"/>
+      </visual>
+      <collision>
+        <origin rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="0.08"/></geometry>
+      </collision>
+    </link>
+    <joint name="${side}_wheel_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${side}_wheel"/>
+      <origin xyz="0 ${y} ${wheel_radius}"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="400" velocity="20"/>
+    </joint>
+    <gazebo reference="${side}_wheel"><mu1>1.2</mu1><mu2>1.2</mu2></gazebo>
+  </xacro:macro>
+  <xacro:wheel side="left" y="${wheel_separation/2}"/>
+  <xacro:wheel side="right" y="${-wheel_separation/2}"/>
+
+  <!-- Casters are modelled as frictionless skids. The front one is a stabiliser that
+       clears the floor by 5 mm, so the drive wheels always carry weight. -->
+  <xacro:macro name="skid" params="name x z">
+    <link name="${name}">
+      <inertial>
+        <mass value="2"/>
+        <inertia ixx="0.005" iyy="0.005" izz="0.005" ixy="0" ixz="0" iyz="0"/>
+      </inertial>
+      <visual>
+        <geometry><sphere radius="0.06"/></geometry>
+        <material name="steel"/>
+      </visual>
+      <collision><geometry><sphere radius="0.06"/></geometry></collision>
+    </link>
+    <joint name="${name}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${name}"/>
+      <origin xyz="${x} 0 ${z}"/>
+    </joint>
+    <!-- Keep the link separate, otherwise its friction would apply to the whole base. -->
+    <gazebo reference="${name}_joint"><preserveFixedJoint>true</preserveFixedJoint></gazebo>
+    <gazebo reference="${name}"><mu1>0</mu1><mu2>0</mu2></gazebo>
+  </xacro:macro>
+  <xacro:skid name="rear_caster" x="-0.80" z="0.06"/>
+  <xacro:skid name="front_stabiliser" x="0.25" z="0.065"/>
+
+  <!-- Two safety scanners on opposite corners, low enough to see an empty pallet and
+       above the lowered tines. Together they see all round the robot. -->
+  <xacro:macro name="scanner" params="name topic x y yaw">
+    <link name="${name}">
+      <visual>
+        <geometry><cylinder radius="0.04" length="0.07"/></geometry>
+        <material name="sensor"/>
+      </visual>
+    </link>
+    <joint name="${name}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${name}"/>
+      <origin xyz="${x} ${y} 0.12" rpy="0 0 ${yaw}"/>
+    </joint>
+    <gazebo reference="${name}">
+      <sensor name="${name}" type="gpu_lidar">
+        <topic>${topic}</topic>
+        <gz_frame_id>${name}</gz_frame_id>
+        <update_rate>10</update_rate>
+        <always_on>true</always_on>
+        <lidar>
+          <scan>
+            <horizontal>
+              <!-- Just under 270 degrees: at exactly 270 the first beam is always wrong. -->
+              <samples>537</samples>
+              <min_angle>${radians(-134)}</min_angle>
+              <max_angle>${radians(134)}</max_angle>
+            </horizontal>
+          </scan>
+          <range><min>0.08</min><max>25.0</max></range>
+          <noise><type>gaussian</type><mean>0</mean><stddev>0.01</stddev></noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+  <xacro:scanner name="front_scanner" topic="scan" x="0.32" y="0.42" yaw="${pi/4}"/>
+  <xacro:scanner name="rear_scanner" topic="scan_rear" x="-0.95" y="-0.42" yaw="${-0.75*pi}"/>
+
+  <link name="camera_link">
+    <visual>
+      <geometry><box size="0.04 0.10 0.04"/></geometry>
+      <material name="sensor"/>
+    </visual>
+  </link>
+  <joint name="camera_joint" type="fixed">
+    <parent link="mast_link"/>
+    <child link="camera_link"/>
+    <origin xyz="0.06 0 0.98" rpy="0 0.85 0"/>
+  </joint>
+  <link name="camera_optical_frame"/>
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_link"/>
+    <child link="camera_optical_frame"/>
+    <origin rpy="${-pi/2} 0 ${-pi/2}"/>
+  </joint>
+  <gazebo reference="camera_link">
+    <sensor name="camera" type="camera">
+      <topic>camera/image</topic>
+      <gz_frame_id>camera_optical_frame</gz_frame_id>
+      <update_rate>10</update_rate>
+      <camera>
+        <camera_info_topic>camera/camera_info</camera_info_topic>
+        <horizontal_fov>1.3</horizontal_fov>
+        <image><width>640</width><height>480</height></image>
+        <clip><near>0.05</near><far>30</far></clip>
+      </camera>
+    </sensor>
+  </gazebo>
+
+  <ros2_control name="base_drive" type="system">
+    <hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware>
+    <joint name="left_wheel_joint">
+      <command_interface name="velocity"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <joint name="right_wheel_joint">
+      <command_interface name="velocity"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+  </ros2_control>
+
+  <ros2_control name="fork_actuator" type="system">
+    <hardware>
+      <plugin>interlock_hardware/ForkActuatorSystem</plugin>
+      <param name="min_position">0.0</param>
+      <param name="max_position">${fork_travel}</param>
+      <param name="max_velocity">${fork_speed}</param>
+      <param name="max_acceleration">${fork_acceleration}</param>
+    </hardware>
+    <joint name="fork_joint">
+      <command_interface name="position"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+  </ros2_control>
+
+  <gazebo>
+    <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(arg controllers_file)</parameters>
+    </plugin>
+  </gazebo>
+</robot>

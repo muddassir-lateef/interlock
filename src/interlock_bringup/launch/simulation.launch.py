@@ -1,0 +1,143 @@
+# Copyright (c) 2026 Muddassir Lateef
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Bring up the simulated forklift: Gazebo, ros2_control, Nav2 and RViz."""
+
+import os
+from pathlib import Path
+import tempfile
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, OpaqueFunction,
+                            RegisterEventHandler)
+from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+import xacro
+import yaml
+
+SIM_TIME = {'use_sim_time': True}
+
+
+def gazebo(context, share):
+    """Start the simulator with the requested speed, interface and renderer."""
+    speed = float(LaunchConfiguration('speed').perform(context))
+    text = (share / 'worlds' / 'warehouse.sdf').read_text().replace(
+        '<real_time_factor>1.0<', f'<real_time_factor>{speed}<')
+    with tempfile.NamedTemporaryFile('w', suffix='.sdf', delete=False) as world:
+        world.write(text)
+    env = {'GZ_SIM_SYSTEM_PLUGIN_PATH': os.pathsep.join(
+        p for p in (os.environ.get('GZ_SIM_SYSTEM_PLUGIN_PATH'),
+                    os.environ.get('LD_LIBRARY_PATH')) if p)}
+    if LaunchConfiguration('render').perform(context) == 'cpu':
+        # Avoids the GPU driver, which has crashed the simulator under WSLg.
+        env['LIBGL_ALWAYS_SOFTWARE'] = '1'
+    gui = LaunchConfiguration('gui').perform(context).lower() == 'true'
+    return ExecuteProcess(
+        cmd=['gz', 'sim', '-r'] + ([] if gui else ['-s']) + [world.name],
+        additional_env=env, output='screen',
+        on_exit=EmitEvent(event=Shutdown(reason='simulator exited')))
+
+
+def relay(name, source, target):
+    """Forward a proposed command unchecked. The arbiter replaces this in Phase 2."""
+    return Node(
+        package='topic_tools', executable='relay', name=name,
+        parameters=[SIM_TIME, {'input_topic': source, 'output_topic': target}])
+
+
+def setup(context):
+    """Create all processes once the launch arguments are known."""
+    world_share = Path(get_package_share_directory('interlock_gazebo'))
+    here = Path(get_package_share_directory('interlock_bringup'))
+    model = Path(get_package_share_directory('interlock_description'))
+    layout = yaml.safe_load((world_share / 'config' / 'warehouse.yaml').read_text())
+    start = layout['locations'][layout['start']]
+    urdf = xacro.process_file(str(model / 'urdf' / 'forklift.urdf.xacro')).toxml()
+    nav2 = str(here / 'config' / 'nav2.yaml')
+    to_smoother = [('cmd_vel', 'cmd_vel_nav')]
+
+    nav2_nodes = [
+        ('nav2_map_server', 'map_server',
+         {'yaml_filename': str(world_share / 'maps' / 'warehouse_map.yaml')}, []),
+        ('nav2_amcl', 'amcl',
+         {f'initial_pose.{k}': float(v) for k, v in start.items()}, []),
+        ('nav2_controller', 'controller_server', {}, to_smoother),
+        ('nav2_planner', 'planner_server', {}, []),
+        ('nav2_behaviors', 'behavior_server', {}, to_smoother),
+        ('nav2_velocity_smoother', 'velocity_smoother', {},
+         to_smoother + [('cmd_vel_smoothed', 'cmd_vel_proposed')]),
+        ('nav2_bt_navigator', 'bt_navigator', {}, []),
+    ]
+    spawner = Node(
+        package='controller_manager', executable='spawner', output='screen',
+        arguments=['joint_state_broadcaster', 'base_controller', 'fork_controller',
+                   '--controller-manager-timeout', '60',
+                   # Activation waits for simulation steps, which stall while the
+                   # sensors' renderer starts.
+                   '--switch-timeout', '60'])
+    lifecycle_manager = Node(
+        package='nav2_lifecycle_manager', executable='lifecycle_manager',
+        name='lifecycle_manager', output='screen',
+        parameters=[SIM_TIME, {'autostart': True, 'node_names': [n[1] for n in nav2_nodes]}])
+
+    def after_spawner(event, _context):
+        if event.returncode != 0:
+            return EmitEvent(event=Shutdown(reason='controllers failed to start'))
+        return lifecycle_manager
+
+    return [
+        gazebo(context, world_share),
+        Node(package='ros_gz_bridge', executable='parameter_bridge',
+             parameters=[SIM_TIME, {'config_file': str(here / 'config' / 'bridge.yaml')}]),
+        Node(package='robot_state_publisher', executable='robot_state_publisher',
+             parameters=[SIM_TIME, {'robot_description': urdf}]),
+        Node(package='ros_gz_sim', executable='create', output='screen',
+             arguments=['-topic', 'robot_description', '-name', 'forklift', '-z', '0.01',
+                        '-x', str(start['x']), '-y', str(start['y']), '-Y', str(start['yaw'])]),
+        spawner,
+        # Nav2 needs the odometry transform, and its startup can hang if it runs while
+        # everything else is still starting.
+        RegisterEventHandler(OnProcessExit(target_action=spawner, on_exit=after_spawner)),
+        relay('base_relay', '/cmd_vel_proposed', '/base_controller/cmd_vel'),
+        relay('fork_relay', '/fork_command_proposed', '/fork_controller/commands'),
+        *[Node(package=package, executable=name, name=name, output='screen',
+               parameters=[nav2, SIM_TIME, extra], remappings=remaps)
+          for package, name, extra, remaps in nav2_nodes],
+        Node(package='rviz2', executable='rviz2',
+             condition=IfCondition(LaunchConfiguration('rviz')),
+             arguments=['-d', str(here / 'rviz' / 'simulation.rviz')], parameters=[SIM_TIME]),
+    ]
+
+
+def generate_launch_description():
+    """Declare the arguments and defer the rest until they are known."""
+    return LaunchDescription([
+        DeclareLaunchArgument('gui', default_value='false', description='Show the Gazebo GUI'),
+        DeclareLaunchArgument('rviz', default_value='true', description='Show RViz'),
+        DeclareLaunchArgument('render', default_value='cpu', choices=['cpu', 'gpu'],
+                              description='Renderer for the simulated sensors'),
+        DeclareLaunchArgument('speed', default_value='1.0',
+                              description='Target real time factor; 0 runs unthrottled'),
+        OpaqueFunction(function=setup),
+    ])

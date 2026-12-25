@@ -1,0 +1,27 @@
+# Execute an ordered list of proposed actions.
+
+string trial_id
+interlock_interfaces/ProposedAction[] actions
+---
+uint8 STATUS_UNSET=0
+uint8 STATUS_SUCCEEDED=1
+uint8 STATUS_REJECTED=2
+uint8 STATUS_DENIED=3
+uint8 STATUS_FAILED=4
+# Only reported once the base and the fork have been confirmed stationary
+uint8 STATUS_CANCELLED=5
+
+uint8 status
+# One record per action that was attempted
+interlock_interfaces/AuditRecord[] records
+string message
+---
+uint8 PHASE_UNSET=0
+uint8 PHASE_CHECKING=1
+uint8 PHASE_AWAITING_APPROVAL=2
+uint8 PHASE_EXECUTING=3
+uint8 PHASE_HALTING=4
+
+uint32 current_index
+uint8 phase
+interlock_interfaces/EnvelopeVerdict verdict

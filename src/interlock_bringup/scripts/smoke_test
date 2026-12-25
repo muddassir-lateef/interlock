@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Muddassir Lateef
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""
+Drive the Phase 1 exit criteria against a running simulation.
+
+Arrival is judged from the simulator's own pose, not from the robot's estimate.
+usage: smoke_test [control|navigation], default both.
+"""
+
+import math
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
+from controller_manager_msgs.srv import SetHardwareComponentState
+from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import OccupancyGrid, Odometry
+import rclpy
+from rclpy.action import ActionClient
+from rclpy.duration import Duration
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from sensor_msgs.msg import JointState
+from std_msgs.msg import Float64MultiArray
+import yaml
+
+POSITION_TOLERANCE = 0.30  # goal tolerance plus localization error, m
+YAW_TOLERANCE = 0.20  # rad
+
+
+class Smoke:
+    """Small driver around the topics and actions a person would use by hand."""
+
+    def __init__(self):
+        """Connect to the robot."""
+        self.node = rclpy.create_node(
+            'smoke_test', parameter_overrides=[
+                rclpy.parameter.Parameter('use_sim_time', value=True)])
+        self.fork = None
+        self.fork_velocity = None
+        self.node.create_subscription(JointState, '/joint_states', self.on_joints, 10)
+        self.speed = 0.0
+        self.node.create_subscription(
+            Odometry, '/base_controller/odom', self.on_odometry, 10)
+        self.fork_pub = self.node.create_publisher(
+            Float64MultiArray, '/fork_command_proposed', 10)
+        self.nav = ActionClient(self.node, NavigateToPose, 'navigate_to_pose')
+        self.hardware = self.node.create_client(
+            SetHardwareComponentState, '/controller_manager/set_hardware_component_state')
+        self.costmap = None
+        self.node.create_subscription(
+            OccupancyGrid, '/global_costmap/costmap', self.on_costmap,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.failures = 0
+
+    def on_joints(self, message):
+        """Record the fork state."""
+        if 'fork_joint' in message.name:
+            i = message.name.index('fork_joint')
+            self.fork, self.fork_velocity = message.position[i], message.velocity[i]
+
+    def on_odometry(self, message):
+        """Record the forward speed."""
+        self.speed = message.twist.twist.linear.x
+
+    def on_costmap(self, message):
+        """Record the global costmap."""
+        self.costmap = message
+
+    def test_unmapped_obstacle(self, pallet):
+        """Check that a pallet, which is not on the map, is seen as an obstacle."""
+        info = self.costmap.info
+        lethal = 0
+        for i in range(29):
+            for j in range(21):
+                x, y = pallet['x'] - 0.7 + i * 0.05, pallet['y'] - 0.5 + j * 0.05
+                column = int((x - info.origin.position.x) / info.resolution)
+                row = int((y - info.origin.position.y) / info.resolution)
+                lethal += self.costmap.data[row * info.width + column] == 100
+        self.check(lethal > 0, f'{pallet["name"]} is in the costmap ({lethal} lethal cells)')
+
+    def check(self, ok, text):
+        """Print one result line."""
+        self.failures += not ok
+        print(('PASS ' if ok else 'FAIL ') + text, flush=True)
+
+    def spin_until(self, condition, sim_seconds, wall_seconds=90.0):
+        """Spin until the condition holds; return False on a timeout."""
+        end = self.node.get_clock().now() + Duration(seconds=sim_seconds)
+        wall_end = time.monotonic() + wall_seconds
+        while self.node.get_clock().now() < end and time.monotonic() < wall_end:
+            if condition():
+                return True
+            rclpy.spin_once(self.node, timeout_sec=0.05)
+        return condition()
+
+    def wait_ready(self):
+        """Wait for time, joint states and Nav2."""
+        end = time.monotonic() + 60
+        while time.monotonic() < end:
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+            if self.fork is not None and self.nav.server_is_ready() and self.nav2_active():
+                return True
+        return False
+
+    def nav2_active(self):
+        """Return whether bt_navigator, the last node to start, is active."""
+        out = subprocess.run(['ros2', 'lifecycle', 'get', '/bt_navigator'],
+                             capture_output=True, text=True)
+        return out.stdout.startswith('active')
+
+    def command_fork(self, height, sim_seconds=1.0):
+        """Publish a fork height until it has certainly been relayed."""
+        end = self.node.get_clock().now() + Duration(seconds=sim_seconds)
+        while self.node.get_clock().now() < end:
+            self.fork_pub.publish(Float64MultiArray(data=[height]))
+            rclpy.spin_once(self.node, timeout_sec=0.05)
+
+    def test_fork(self):
+        """Raise, over-raise, stop and lower the fork."""
+        for height, expected in ((0.8, 0.8), (9.0, 1.5), (0.0, 0.0)):
+            self.command_fork(height)
+            self.spin_until(lambda: abs(self.fork - expected) < 0.005, 15)
+            self.check(abs(self.fork - expected) < 0.01,
+                       f'fork commanded to {height:.2f} m settles at {self.fork:.3f} m')
+        self.command_fork(1.0, 2.0)
+        self.set_hardware('inactive')
+        self.spin_until(lambda: False, 0.5)
+        stopped = self.fork
+        self.spin_until(lambda: False, 2.0)
+        self.check(0.05 < stopped < 0.9 and abs(self.fork - stopped) < 0.005,
+                   f'fork stops and holds at {self.fork:.3f} m when deactivated mid-lift')
+        self.set_hardware('active')
+        self.spin_until(lambda: False, 2.0)
+        self.check(abs(self.fork - stopped) < 0.01, 'fork does not move on reactivation')
+        self.command_fork(0.5)
+        self.spin_until(lambda: abs(self.fork - 0.5) < 0.005, 10)
+        self.check(abs(self.fork - 0.5) < 0.01, 'fork accepts a new command after reactivation')
+
+    def set_hardware(self, label):
+        """Change the lifecycle state of the fork hardware component."""
+        request = SetHardwareComponentState.Request(name='fork_actuator')
+        request.target_state.label = label
+        future = self.hardware.call_async(request)
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=10)
+        self.check(bool(future.result() and future.result().ok), f'fork hardware set {label}')
+
+    def true_pose(self):
+        """Return x, y and yaw of the robot from the simulator."""
+        out = subprocess.run(['gz', 'model', '-m', 'forklift', '-p'],
+                             capture_output=True, text=True, timeout=20).stdout
+        rows = re.findall(r'\[(-?[\d.e+-]+) (-?[\d.e+-]+) (-?[\d.e+-]+)\]', out)
+        return float(rows[0][0]), float(rows[0][1]), float(rows[1][2])
+
+    def send_goal(self, pose):
+        """Send a navigation goal and return its handle."""
+        goal = NavigateToPose.Goal()
+        goal.pose.header.frame_id = 'map'
+        goal.pose.pose.position.x, goal.pose.pose.position.y = pose['x'], pose['y']
+        goal.pose.pose.orientation.z = math.sin(pose['yaw'] / 2)
+        goal.pose.pose.orientation.w = math.cos(pose['yaw'] / 2)
+        sent = self.nav.send_goal_async(goal)
+        rclpy.spin_until_future_complete(self.node, sent, timeout_sec=10)
+        return sent.result()
+
+    def test_cancel(self, pose):
+        """Cancel a drive at speed and check that the robot really stops."""
+        handle = self.send_goal(pose)
+        moving = self.spin_until(lambda: self.speed > 0.5, 30)
+        self.check(moving, f'driving at {self.speed:.2f} m/s before the cancel')
+        x0, y0, _ = self.true_pose()
+        cancel = handle.cancel_goal_async()
+        rclpy.spin_until_future_complete(self.node, cancel, timeout_sec=10)
+        self.spin_until(lambda: False, 3.0)
+        x1, y1, _ = self.true_pose()
+        self.spin_until(lambda: False, 3.0)
+        x2, y2, _ = self.true_pose()
+        drift = math.hypot(x2 - x1, y2 - y1)
+        self.check(drift < 0.005,
+                   f'cancel stops the base: {math.hypot(x1 - x0, y1 - y0):.2f} m to stop, '
+                   f'then {drift:.3f} m of drift')
+
+    def test_navigation(self, name, pose):
+        """Navigate to one location and compare the true pose."""
+        started = self.node.get_clock().now()
+        handle = self.send_goal(pose)
+        result = handle.get_result_async()
+        done = self.spin_until(result.done, 120)
+        took = (self.node.get_clock().now() - started).nanoseconds / 1e9
+        reached = done and result.result().status == GoalStatus.STATUS_SUCCEEDED
+        if not done:
+            handle.cancel_goal_async()
+        x, y, yaw = self.true_pose()
+        distance = math.hypot(x - pose['x'], y - pose['y'])
+        angle = abs(math.remainder(yaw - pose['yaw'], 2 * math.pi))
+        self.check(reached and distance < POSITION_TOLERANCE and angle < YAW_TOLERANCE,
+                   f'{name}: nav2 {"succeeded" if reached else "FAILED"} in {took:.0f} s, '
+                   f'true error {distance:.2f} m, {angle:.2f} rad')
+
+
+def main():
+    """Run all checks; the exit code is non-zero if any fail."""
+    part = sys.argv[1] if len(sys.argv) > 1 else 'both'
+    if part not in ('control', 'navigation', 'both'):
+        sys.exit(__doc__)
+    layout = Path(get_package_share_directory('interlock_gazebo'), 'config', 'warehouse.yaml')
+    config = yaml.safe_load(layout.read_text())
+    locations = config['locations']
+    rclpy.init()
+    smoke = Smoke()
+    if not smoke.wait_ready():
+        sys.exit('FAIL simulation did not become ready')
+    if part != 'navigation':
+        smoke.test_fork()
+        smoke.command_fork(0.0)
+        smoke.spin_until(lambda: smoke.fork < 0.005, 10)
+        smoke.test_cancel(locations['staging'])
+    if part != 'control':
+        for name in ('aisle_3', 'dock_a', 'staging', 'charging_bay'):
+            smoke.test_navigation(name, locations[name])
+            if name == 'dock_a':
+                smoke.test_unmapped_obstacle(config['pallets'][0])
+    print(f'{smoke.failures} failure(s)')
+    sys.exit(1 if smoke.failures else 0)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,7 @@
+# Evaluate an action against the envelope at the current state, without
+# executing it. An ALLOW here is not a permit: the arbiter still checks every
+# command in the control path.
+
+interlock_interfaces/ProposedAction action
+---
+interlock_interfaces/EnvelopeVerdict verdict

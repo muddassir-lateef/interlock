@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-lint-test:
+    runs-on: ubuntu-24.04
+    container: ros:jazzy
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          rosdep update --rosdistro jazzy
+          rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
+
+      - name: Build
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --event-handlers console_direct+
+
+      # colcon test exits 0 even when tests fail; colcon test-result is what
+      # turns a failure into a red build.
+      - name: Lint
+        run: |
+          source install/setup.bash
+          colcon test --event-handlers console_direct+ \
+            --ctest-args -L linter --pytest-args -m linter
+          colcon test-result --verbose
+
+      - name: Test
+        run: |
+          source install/setup.bash
+          colcon test --event-handlers console_direct+ \
+            --ctest-args -LE linter --pytest-args -m "not linter"
+          colcon test-result --verbose
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: colcon-logs
+          path: |
+            log/
+            build/*/test_results/

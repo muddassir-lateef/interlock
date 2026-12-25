@@ -1,0 +1,8 @@
+<library path="interlock_hardware">
+  <class
+    name="interlock_hardware/ForkActuatorSystem"
+    type="interlock_hardware::ForkActuatorSystem"
+    base_class_type="gz_ros2_control::GazeboSimSystemInterface">
+    <description>Position-commanded fork lift with travel, speed and acceleration limits.</description>
+  </class>
+</library>
