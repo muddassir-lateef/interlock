@@ -1,0 +1,13 @@
+# Locations are added by the launch file from the warehouse layout.
+supervisor:
+  ros__parameters:
+    # Fork joint positions, m. The tines are 0.05 m higher above the floor.
+    fork_levels: [lowered, transit, raised]
+    fork_level:
+      lowered: 0.0
+      transit: 0.20
+      raised: 1.0
+    max_actions: 50
+    action_timeout: 180.0  # s, for one action
+    stop_timeout: 5.0      # s allowed for the robot to come to rest
+    blocked_timeout: 1.5   # s of continuous blocking by the arbiter before giving up

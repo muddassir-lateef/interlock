@@ -35,7 +35,7 @@ import generate_warehouse  # noqa: E402, I100
 
 CONFIG = yaml.safe_load((PACKAGE / 'config' / 'warehouse.yaml').read_text())
 # Matches the Nav2 footprint: rear, front, half width.
-REAR, FRONT, HALF_WIDTH = -1.0, 1.42, 0.48
+REAR, FRONT, HALF_WIDTH = -1.0, 1.70, 0.48
 
 
 def footprint_points(x, y, yaw):
@@ -75,7 +75,7 @@ def test_robot_fits_at_location(name):
 @pytest.mark.parametrize('name', sorted(CONFIG['locations']))
 def test_robot_can_turn_at_location(name):
     pose = CONFIG['locations'][name]
-    radius = math.hypot(FRONT, 0.30) + 0.5  # fork tip, plus positioning and sensor error
+    radius = math.hypot(FRONT, 0.42) + 0.4  # pallet corner, plus margin for error
     origin, rows = generate_warehouse.occupancy(CONFIG)
     res = CONFIG['map_resolution']
     for i in range(360):

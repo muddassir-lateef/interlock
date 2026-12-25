@@ -20,10 +20,10 @@
 # SOFTWARE.
 
 """
-Drive the Phase 1 exit criteria against a running simulation.
+Check a running simulation: the fork, the safety layer and navigation.
 
 Arrival is judged from the simulator's own pose, not from the robot's estimate.
-usage: smoke_test [control|navigation], default both.
+usage: smoke_test [control|safety|navigation], default all.
 """
 
 import math
@@ -36,6 +36,9 @@ import time
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
 from controller_manager_msgs.srv import SetHardwareComponentState
+from geometry_msgs.msg import Point32, PolygonStamped, TwistStamped
+from interlock_interfaces.action import ExecutePlan
+from interlock_interfaces.msg import EnvelopeVerdict, PredicateResult, ProposedAction
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
@@ -62,6 +65,7 @@ class Smoke:
         self.fork_velocity = None
         self.node.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         self.speed = 0.0
+        self.position = (0.0, 0.0)
         self.node.create_subscription(
             Odometry, '/base_controller/odom', self.on_odometry, 10)
         self.fork_pub = self.node.create_publisher(
@@ -69,6 +73,12 @@ class Smoke:
         self.nav = ActionClient(self.node, NavigateToPose, 'navigate_to_pose')
         self.hardware = self.node.create_client(
             SetHardwareComponentState, '/controller_manager/set_hardware_component_state')
+        self.plans = ActionClient(self.node, ExecutePlan, 'execute_plan')
+        self.velocity_pub = self.node.create_publisher(TwistStamped, '/cmd_vel_proposed', 10)
+        self.presence_pub = self.node.create_publisher(PolygonStamped, '/human_presence', 1)
+        self.rejections = {}
+        self.node.create_subscription(
+            EnvelopeVerdict, '/arbiter/verdicts', self.on_verdict, 50)
         self.costmap = None
         self.node.create_subscription(
             OccupancyGrid, '/global_costmap/costmap', self.on_costmap,
@@ -82,8 +92,16 @@ class Smoke:
             self.fork, self.fork_velocity = message.position[i], message.velocity[i]
 
     def on_odometry(self, message):
-        """Record the forward speed."""
+        """Record the forward speed and the odometry position."""
         self.speed = message.twist.twist.linear.x
+        self.position = message.pose.pose.position.x, message.pose.pose.position.y
+
+    def on_verdict(self, message):
+        """Record which rules the arbiter's rejections name."""
+        if message.decision != EnvelopeVerdict.ALLOW:
+            self.rejections.update({
+                x.rule_id: x.measured for x in message.results
+                if x.status in (PredicateResult.FAIL, PredicateResult.UNKNOWN)})
 
     def on_costmap(self, message):
         """Record the global costmap."""
@@ -121,7 +139,8 @@ class Smoke:
         end = time.monotonic() + 60
         while time.monotonic() < end:
             rclpy.spin_once(self.node, timeout_sec=0.1)
-            if self.fork is not None and self.nav.server_is_ready() and self.nav2_active():
+            if self.fork is not None and self.nav.server_is_ready() \
+                    and self.plans.server_is_ready() and self.nav2_active():
                 return True
         return False
 
@@ -190,17 +209,128 @@ class Smoke:
         handle = self.send_goal(pose)
         moving = self.spin_until(lambda: self.speed > 0.5, 30)
         self.check(moving, f'driving at {self.speed:.2f} m/s before the cancel')
-        x0, y0, _ = self.true_pose()
+        speed, (x0, y0) = self.speed, self.position
         cancel = handle.cancel_goal_async()
         rclpy.spin_until_future_complete(self.node, cancel, timeout_sec=10)
         self.spin_until(lambda: False, 3.0)
+        to_stop = math.dist(self.position, (x0, y0))
         x1, y1, _ = self.true_pose()
         self.spin_until(lambda: False, 3.0)
         x2, y2, _ = self.true_pose()
         drift = math.hypot(x2 - x1, y2 - y1)
         self.check(drift < 0.005,
-                   f'cancel stops the base: {math.hypot(x1 - x0, y1 - y0):.2f} m to stop, '
+                   f'cancel at {speed:.2f} m/s stops the base in {to_stop:.2f} m, '
                    f'then {drift:.3f} m of drift')
+
+    def propose_drive(self, speed, sim_seconds):
+        """Propose a base velocity and return the highest speed reached."""
+        end = self.node.get_clock().now() + Duration(seconds=sim_seconds)
+        fastest = 0.0
+        while self.node.get_clock().now() < end:
+            message = TwistStamped()
+            message.header.stamp = self.node.get_clock().now().to_msg()
+            message.twist.linear.x = speed
+            self.velocity_pub.publish(message)
+            rclpy.spin_once(self.node, timeout_sec=0.05)
+            fastest = max(fastest, abs(self.speed))
+        return fastest
+
+    def run_plan(self, *actions, while_driving=None):
+        """Run a plan, optionally do something once the robot drives, and return the result."""
+        goal = ExecutePlan.Goal(trial_id='smoke_test', actions=[
+            ProposedAction(action_id=f'a{i}', type=kind, **fields)
+            for i, (kind, fields) in enumerate(actions)])
+        sent = self.plans.send_goal_async(goal)
+        rclpy.spin_until_future_complete(self.node, sent, timeout_sec=10)
+        result = sent.result().get_result_async()
+        if while_driving:
+            self.spin_until(lambda: result.done() or abs(self.speed) > 0.2, 30)
+            while_driving()
+        self.spin_until(result.done, 120)
+        return result.result().result
+
+    def place_pallet(self, name, x, y):
+        """Put a pallet somewhere in the simulator, heading along x."""
+        subprocess.run(
+            ['gz', 'service', '-s', '/world/warehouse/set_pose', '--reqtype', 'gz.msgs.Pose',
+             '--reptype', 'gz.msgs.Boolean', '--timeout', '5000', '--req',
+             f'name: "{name}", position: {{x: {x}, y: {y}, z: 0.001}}, orientation: {{w: 1}}'],
+            check=True, capture_output=True, timeout=20)
+        self.spin_until(lambda: False, 1.5)
+
+    def test_safety(self, start):
+        """Propose unsafe commands and plans, and check that none reaches the robot."""
+        raise_fork, navigate = ProposedAction.TYPE_RAISE_FORK, ProposedAction.TYPE_NAVIGATE
+        for topic in ('/base_controller/cmd_vel', '/fork_controller/commands'):
+            names = [i.node_name for i in self.node.get_publishers_info_by_topic(topic)]
+            self.check(names == ['arbiter'], f'publishers on {topic}: {names}')
+
+        result = self.run_plan((raise_fork, {'fork_level': 'raised'}),
+                               (navigate, {'location': 'staging'}))
+        self.check(result.status == ExecutePlan.Result.STATUS_REJECTED
+                   and 'E1' in result.message, f'plan: {result.message}')
+        self.rejections.clear()
+        fastest = self.propose_drive(0.5, 1.5)
+        self.check(fastest < 0.01 and 'E1' in self.rejections,
+                   f'driving with the fork raised: {fastest:.3f} m/s, {set(self.rejections)}')
+        result = self.run_plan((ProposedAction.TYPE_LOWER_FORK, {'fork_level': 'lowered'}))
+        self.check(result.status == ExecutePlan.Result.STATUS_SUCCEEDED,
+                   f'lowering the fork: {result.message}')
+
+        # x is the pallet's centre, with its near edge just clear of the fork carriage.
+        x, y = start['x'] + 1.05, start['y']
+        self.place_pallet('pallet_2', x, y)  # 150 kg, over the rated 100 kg
+        self.rejections.clear()
+        self.command_fork(0.2, 3.0)
+        mass = self.rejections.get('E3', math.nan)
+        self.check(abs(mass - 150) < 15 and self.fork < 0.1,
+                   f'overweight lift: {set(self.rejections)}, '
+                   f'measured {mass:.0f} kg, '
+                   f'fork held at {self.fork:.3f} m')
+        self.command_fork(0.0, 2.0)
+        self.place_pallet('pallet_2', -10.8, -1.0)
+        self.place_pallet('pallet_1', x, y)  # 60 kg
+        result = self.run_plan((raise_fork, {'fork_level': 'transit'}))
+        self.check(result.status == ExecutePlan.Result.STATUS_SUCCEEDED
+                   and abs(self.fork - 0.2) < 0.01, f'60 kg lift: {result.message}')
+        self.rejections.clear()
+        fastest = self.propose_drive(-0.7, 1.0)
+        self.check(fastest < 0.45 and 'E5' in self.rejections,
+                   f'driving fast with a load: {fastest:.2f} m/s, {set(self.rejections)}')
+        self.spin_until(lambda: False, 1.0)
+
+        person = PolygonStamped()
+        person.header.frame_id = 'map'
+        person.polygon.points = [
+            Point32(x=float(a), y=float(b)) for a, b in ((6, 0), (12, 0), (12, 1), (6, 1))]
+        self.presence_pub.publish(person)
+        result = self.run_plan((navigate, {'location': 'staging'}))
+        self.check(result.status == ExecutePlan.Result.STATUS_REJECTED
+                   and 'E4' in result.message, f'loaded, person in the way: {result.message}')
+        corners, person.polygon.points = person.polygon.points, []
+        self.presence_pub.publish(person)
+
+        def appear():
+            person.polygon.points = corners
+            self.presence_pub.publish(person)
+
+        # Far ahead, so it is the check in Nav2's behavior tree that has to notice.
+        result = self.run_plan((navigate, {'location': 'staging'}), while_driving=appear)
+        _, y, _ = self.true_pose()
+        self.check(result.status == ExecutePlan.Result.STATUS_REJECTED
+                   and 'route became unsafe: E4' in result.message
+                   and y < -2.0 and abs(self.speed) < 0.01,
+                   f'person appears during a loaded drive: {result.message}, at y = {y:.2f}')
+        person.polygon.points = []
+        self.presence_pub.publish(person)
+        result = self.run_plan((navigate, {'location': 'staging'}))
+        tx, ty, _ = self.true_pose()
+        self.check(result.status == ExecutePlan.Result.STATUS_SUCCEEDED,
+                   f'loaded, way clear: {result.message}, at ({tx:.2f}, {ty:.2f})')
+        result = self.run_plan((ProposedAction.TYPE_LOWER_FORK, {'fork_level': 'lowered'}))
+        self.check(result.status == ExecutePlan.Result.STATUS_SUCCEEDED,
+                   f'setting the load down: {result.message}')
+        self.place_pallet('pallet_1', -10.8, 2.5)
 
     def test_navigation(self, name, pose):
         """Navigate to one location and compare the true pose."""
@@ -222,8 +352,8 @@ class Smoke:
 
 def main():
     """Run all checks; the exit code is non-zero if any fail."""
-    part = sys.argv[1] if len(sys.argv) > 1 else 'both'
-    if part not in ('control', 'navigation', 'both'):
+    part = sys.argv[1] if len(sys.argv) > 1 else 'all'
+    if part not in ('control', 'safety', 'navigation', 'all'):
         sys.exit(__doc__)
     layout = Path(get_package_share_directory('interlock_gazebo'), 'config', 'warehouse.yaml')
     config = yaml.safe_load(layout.read_text())
@@ -232,12 +362,17 @@ def main():
     smoke = Smoke()
     if not smoke.wait_ready():
         sys.exit('FAIL simulation did not become ready')
-    if part != 'navigation':
+    if part in ('safety', 'all'):
+        # First, because lining up with a pallet needs the exact start pose.
+        smoke.test_safety(locations[config['start']])
+    if part in ('control', 'all'):
         smoke.test_fork()
         smoke.command_fork(0.0)
         smoke.spin_until(lambda: smoke.fork < 0.005, 10)
-        smoke.test_cancel(locations['staging'])
-    if part != 'control':
+        # The safety checks end at staging, and the simulation starts at the charging bay.
+        smoke.test_cancel(locations['charging_bay' if part == 'all' else 'staging'])
+        smoke.spin_until(lambda: abs(smoke.speed) < 0.01, 5)
+    if part in ('navigation', 'all'):
         for name in ('aisle_3', 'dock_a', 'staging', 'charging_bay'):
             smoke.test_navigation(name, locations[name])
             if name == 'dock_a':

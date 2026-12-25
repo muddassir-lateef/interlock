@@ -27,6 +27,7 @@
 #include <string>
 
 #include "gz/sim/components/JointPosition.hh"
+#include "gz/sim/components/JointTransmittedWrench.hh"
 #include "gz/sim/components/JointVelocity.hh"
 #include "gz/sim/components/JointVelocityCmd.hh"
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
@@ -68,6 +69,9 @@ bool ForkActuatorSystem::initSim(
   if (!ecm_->EntityHasComponentType(joint_, components::JointVelocity::typeId)) {
     ecm_->CreateComponent(joint_, components::JointVelocity());
   }
+  if (!ecm_->EntityHasComponentType(joint_, components::JointTransmittedWrench::typeId)) {
+    ecm_->CreateComponent(joint_, components::JointTransmittedWrench());
+  }
   return true;
 }
 
@@ -80,14 +84,15 @@ CallbackReturn ForkActuatorSystem::on_init(
   const auto & joint = info_.joints[0];
   if (joint.command_interfaces.size() != 1 ||
     joint.command_interfaces[0].name != hardware_interface::HW_IF_POSITION ||
-    joint.state_interfaces.size() != 2)
+    joint.state_interfaces.size() != 3)
   {
     RCLCPP_ERROR(
-      get_logger(), "Fork joint needs a position command and position and velocity states");
+      get_logger(), "Fork joint needs a position command and position, velocity and effort states");
     return CallbackReturn::ERROR;
   }
   position_name_ = joint.name + "/" + hardware_interface::HW_IF_POSITION;
   velocity_name_ = joint.name + "/" + hardware_interface::HW_IF_VELOCITY;
+  effort_name_ = joint.name + "/" + hardware_interface::HW_IF_EFFORT;
   try {
     const auto parameter = [this](const std::string & name) {
         return std::stod(info_.hardware_parameters.at(name));
@@ -126,6 +131,11 @@ return_type ForkActuatorSystem::read(
     position_ = position->Data()[0];
     set_state(position_name_, position_);
     set_state(velocity_name_, velocity->Data()[0]);
+  }
+  const auto * wrench = ecm_->Component<components::JointTransmittedWrench>(joint_);
+  if (wrench) {
+    // The lift axis is vertical, so the vertical force is what the actuator supports.
+    set_state(effort_name_, wrench->Data().force().z());
   }
   return return_type::OK;
 }

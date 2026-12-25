@@ -9,8 +9,8 @@ racks:
   - {name: rack_b, x: 0.0, y: -0.5, length: 10.0, depth: 1.0}
   - {name: rack_c, x: 0.0, y: 5.0, length: 10.0, depth: 1.0}
 
-# Where the robot's drive axle stops. The fork reaches 1.4 m ahead of it, and turning on the
-# spot sweeps a radius of 1.45 m, so every location needs room beyond that.
+# Where the robot's drive axle stops. A carried pallet reaches 1.7 m ahead of it, and
+# turning on the spot sweeps a radius of 1.75 m, so every location needs room beyond that.
 locations:
   dock_a: {x: -9.5, y: 6.5, yaw: 3.14159}
   aisle_3: {x: 0.0, y: 2.25, yaw: 0.0}
@@ -24,7 +24,9 @@ zones:
     polygon: [[-2.0, -4.3], [2.0, -4.3], [2.0, -1.2], [-2.0, -1.2]]
 
 # Pallets stay at floor level. x and y are the centre; the fork enters along the pallet's x axis.
+# The empty pallet itself is 20 kg.
 pallets:
   - {name: pallet_1, x: -10.8, y: 2.5, yaw: 0.0, load_mass: 40.0}
-  - {name: pallet_2, x: -10.8, y: -1.0, yaw: 0.0, load_mass: 40.0}
+  # Over the rated capacity of 100 kg, for testing that it is refused
+  - {name: pallet_2, x: -10.8, y: -1.0, yaw: 0.0, load_mass: 130.0}
   - {name: pallet_3, x: 10.8, y: 2.5, yaw: 0.0, load_mass: 0.0}

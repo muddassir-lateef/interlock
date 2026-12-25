@@ -3,5 +3,13 @@
 # command in the control path.
 
 interlock_interfaces/ProposedAction action
+
+# What the action resolves to. Filled in by the supervisor, never by the planner.
+# Fork joint target for RAISE_FORK and LOWER_FORK, m. NaN if the level is not known.
+float64 fork_target
+# Route for NAVIGATE, PICK and PLACE, in the map frame
+nav_msgs/Path route
+# The operator approved this action
+bool approved
 ---
 interlock_interfaces/EnvelopeVerdict verdict

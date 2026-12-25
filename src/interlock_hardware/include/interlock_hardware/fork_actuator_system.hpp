@@ -33,7 +33,8 @@ namespace interlock_hardware
 {
 
 /// ros2_control system for the one-joint fork lift.
-/// Command interface: position. State interfaces: position and velocity.
+/// Command interface: position. State interfaces: position, velocity, and effort, which is
+/// the force the lift is holding up and so works as a load cell.
 class ForkActuatorSystem : public gz_ros2_control::GazeboSimSystemInterface
 {
 public:
@@ -62,6 +63,7 @@ private:
   gz::sim::Entity joint_{gz::sim::kNullEntity};
   std::string position_name_;
   std::string velocity_name_;
+  std::string effort_name_;
   std::unique_ptr<ForkMotion> motion_;
   // Lifecycle callbacks run on an executor thread, write() on the simulator thread.
   std::atomic<bool> active_{false};

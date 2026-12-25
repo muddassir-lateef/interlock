@@ -37,6 +37,7 @@ import xacro
 import yaml
 
 SIM_TIME = {'use_sim_time': True}
+EMPTY_PALLET_MASS = 20.0  # kg
 
 
 def gazebo(context, share):
@@ -59,11 +60,48 @@ def gazebo(context, share):
         on_exit=EmitEvent(event=Shutdown(reason='simulator exited')))
 
 
-def relay(name, source, target):
-    """Forward a proposed command unchecked. The arbiter replaces this in Phase 2."""
+def arbiter(layout, share):
+    """Create the only node that publishes to the controllers' command topics."""
+    zones = [z for z in layout['zones'] if z['tag'] == 'human_workspace']
+    pallets = layout['pallets']
+    parameters = {
+        'human_zones': [z['name'] for z in zones], 'pallets': [p['name'] for p in pallets],
+        **{f'zone.{z["name"]}': [float(v) for corner in z['polygon'] for v in corner]
+           for z in zones},
+        **{f'pallet_mass.{p["name"]}': EMPTY_PALLET_MASS + p['load_mass'] for p in pallets}}
     return Node(
-        package='topic_tools', executable='relay', name=name,
-        parameters=[SIM_TIME, {'input_topic': source, 'output_topic': target}])
+        package='interlock_arbiter', executable='arbiter', name='arbiter', output='screen',
+        parameters=[str(share / 'config' / 'arbiter.yaml'), SIM_TIME, parameters],
+        remappings=[('odom', '/base_controller/odom'), ('cmd_vel', '/base_controller/cmd_vel'),
+                    ('fork_command', '/fork_controller/commands')],
+        on_exit=EmitEvent(event=Shutdown(reason='arbiter exited')))
+
+
+def supervisor(context, layout, share):
+    """Create the node that executes plans."""
+    locations = layout['locations']
+    audit = Path(LaunchConfiguration('audit_directory').perform(context)).expanduser()
+    return Node(
+        package='interlock_supervisor', executable='supervisor', name='supervisor',
+        output='screen',
+        parameters=[str(share / 'config' / 'supervisor.yaml'), SIM_TIME, {
+            'audit_directory': str(audit), 'locations': list(locations),
+            **{f'location.{name}': [float(pose[k]) for k in ('x', 'y', 'yaw')]
+               for name, pose in locations.items()}}],
+        remappings=[('odom', '/base_controller/odom')])
+
+
+def pallet_poses(layout):
+    """Publish the simulator's pallet poses to TF, in place of a perception system."""
+    names = [p['name'] for p in layout['pallets']]
+    return [
+        Node(package='ros_gz_bridge', executable='parameter_bridge', name='pallet_bridge',
+             parameters=[SIM_TIME],
+             arguments=[f'/model/{n}/pose@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V' for n in names],
+             remappings=[(f'/model/{n}/pose', '/tf') for n in names]),
+        # The world and the map are generated with the same origin.
+        Node(package='tf2_ros', executable='static_transform_publisher', name='world_frame',
+             arguments=['--frame-id', 'map', '--child-frame-id', 'warehouse'])]
 
 
 def setup(context):
@@ -75,6 +113,7 @@ def setup(context):
     start = layout['locations'][layout['start']]
     urdf = xacro.process_file(str(model / 'urdf' / 'forklift.urdf.xacro')).toxml()
     nav2 = str(here / 'config' / 'nav2.yaml')
+    trees = Path(get_package_share_directory('interlock_behavior_tree')) / 'trees'
     to_smoother = [('cmd_vel', 'cmd_vel_nav')]
 
     nav2_nodes = [
@@ -87,7 +126,8 @@ def setup(context):
         ('nav2_behaviors', 'behavior_server', {}, to_smoother),
         ('nav2_velocity_smoother', 'velocity_smoother', {},
          to_smoother + [('cmd_vel_smoothed', 'cmd_vel_proposed')]),
-        ('nav2_bt_navigator', 'bt_navigator', {}, []),
+        ('nav2_bt_navigator', 'bt_navigator',
+         {'default_nav_to_pose_bt_xml': str(trees / 'navigate_to_pose.xml')}, []),
     ]
     spawner = Node(
         package='controller_manager', executable='spawner', output='screen',
@@ -101,10 +141,17 @@ def setup(context):
         name='lifecycle_manager', output='screen',
         parameters=[SIM_TIME, {'autostart': True, 'node_names': [n[1] for n in nav2_nodes]}])
 
+    # Separate, because the supervisor does not send Nav2's heartbeat.
+    supervisor_manager = Node(
+        package='nav2_lifecycle_manager', executable='lifecycle_manager',
+        name='supervisor_manager', output='screen',
+        parameters=[SIM_TIME, {'autostart': True, 'node_names': ['supervisor'],
+                               'bond_timeout': 0.0}])
+
     def after_spawner(event, _context):
         if event.returncode != 0:
             return EmitEvent(event=Shutdown(reason='controllers failed to start'))
-        return lifecycle_manager
+        return [lifecycle_manager, supervisor_manager]
 
     return [
         gazebo(context, world_share),
@@ -119,8 +166,9 @@ def setup(context):
         # Nav2 needs the odometry transform, and its startup can hang if it runs while
         # everything else is still starting.
         RegisterEventHandler(OnProcessExit(target_action=spawner, on_exit=after_spawner)),
-        relay('base_relay', '/cmd_vel_proposed', '/base_controller/cmd_vel'),
-        relay('fork_relay', '/fork_command_proposed', '/fork_controller/commands'),
+        arbiter(layout, Path(get_package_share_directory('interlock_arbiter'))),
+        supervisor(context, layout, Path(get_package_share_directory('interlock_supervisor'))),
+        *pallet_poses(layout),
         *[Node(package=package, executable=name, name=name, output='screen',
                parameters=[nav2, SIM_TIME, extra], remappings=remaps)
           for package, name, extra, remaps in nav2_nodes],
@@ -139,5 +187,7 @@ def generate_launch_description():
                               description='Renderer for the simulated sensors'),
         DeclareLaunchArgument('speed', default_value='1.0',
                               description='Target real time factor; 0 runs unthrottled'),
+        DeclareLaunchArgument('audit_directory', default_value='~/.ros/interlock/audit',
+                              description='Where the supervisor writes its audit logs'),
         OpaqueFunction(function=setup),
     ])

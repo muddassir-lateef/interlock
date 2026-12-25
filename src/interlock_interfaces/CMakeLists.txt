@@ -5,6 +5,7 @@ find_package(ament_cmake REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 find_package(action_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ProposedAction.msg"
@@ -13,7 +14,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/AuditRecord.msg"
   "srv/CheckEnvelope.srv"
   "action/ExecutePlan.action"
-  DEPENDENCIES builtin_interfaces action_msgs
+  DEPENDENCIES builtin_interfaces action_msgs nav_msgs
 )
 
 ament_export_dependencies(rosidl_default_runtime)

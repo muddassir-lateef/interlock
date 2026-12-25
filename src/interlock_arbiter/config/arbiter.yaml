@@ -1,0 +1,25 @@
+# Limits of the safety envelope and the geometry it needs. Zones and pallets are added by the
+# launch file from the warehouse layout.
+arbiter:
+  ros__parameters:
+    limits:
+      safe_transit_height: 0.30     # m, tines above the floor
+      fork_position_tolerance: 0.01
+      fork_stopped_speed: 0.01
+      base_stopped_speed: 0.02
+      base_stopped_turn_rate: 0.02
+      rated_capacity: 100.0         # kg, including the pallet
+      loaded_threshold: 8.0
+      loaded_speed: 0.40
+      rear_margin: 0.30
+      braking_deceleration: 0.8
+      alignment_lateral: 0.06
+      alignment_yaw: 0.06
+      prediction_time: 1.5
+    # Robot outline with the fork and a carried pallet, x and y in turn
+    footprint: [1.70, 0.42, -1.00, 0.48, -1.00, -0.48, 1.70, -0.42]
+    carriage_mass: 30.0             # kg, subtracted from the lift force
+    tine_length: 1.0
+    pallet_length: 1.2
+    max_state_age: 0.4              # s, older state counts as unknown
+    command_timeout: 0.3            # s without a velocity command before the base is stopped

@@ -1,0 +1,60 @@
+<!--
+  Nav2's default tree with a safety check around it. The route is planned once before the
+  check starts, so that the check never sees a path left over from an earlier goal. After
+  that, a route the envelope no longer allows ends navigation at once. The check is outside
+  the recovery node on purpose: spinning or backing up is no answer to an unsafe route.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <Sequence name="PlanThenDrive">
+      <RecoveryNode number_of_retries="3" name="InitialPlan">
+        <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/>
+        <Sequence name="ClearAndRefill">
+          <ClearEntireCostmap name="ClearGlobalCostmap-Initial" service_name="global_costmap/clear_entirely_global_costmap"/>
+          <Wait wait_duration="2.0"/>
+        </Sequence>
+      </RecoveryNode>
+      <ReactiveSequence name="WhileRouteAllowed">
+        <RouteAllowed path="{path}"/>
+        <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+          <PipelineSequence name="NavigateWithReplanning">
+            <RateController hz="1.0">
+              <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+                <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/>
+                <Sequence>
+                  <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
+                  <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+                </Sequence>
+              </RecoveryNode>
+            </RateController>
+            <RecoveryNode number_of_retries="1" name="FollowPath">
+              <FollowPath path="{path}" controller_id="FollowPath" error_code_id="{follow_path_error_code}"/>
+              <Sequence>
+                <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
+                <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+              </Sequence>
+            </RecoveryNode>
+          </PipelineSequence>
+          <Sequence>
+            <Fallback>
+              <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
+              <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
+            </Fallback>
+            <ReactiveFallback name="RecoveryFallback">
+              <GoalUpdated/>
+              <RoundRobin name="RecoveryActions">
+                <Sequence name="ClearingActions">
+                  <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+                  <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+                </Sequence>
+                <Spin spin_dist="1.57" error_code_id="{spin_error_code}"/>
+                <Wait wait_duration="5.0"/>
+                <BackUp backup_dist="0.30" backup_speed="0.15" error_code_id="{backup_code_id}"/>
+              </RoundRobin>
+            </ReactiveFallback>
+          </Sequence>
+        </RecoveryNode>
+      </ReactiveSequence>
+    </Sequence>
+  </BehaviorTree>
+</root>

@@ -1,4 +1,4 @@
-# The footprint includes the fork, so it is long and off-centre about the drive axle.
+# The footprint includes the fork and a carried pallet, so it is long and off-centre about the drive axle.
 map_server:
   ros__parameters:
     yaml_filename: ""  # set by the launch file
@@ -41,6 +41,8 @@ bt_navigator:
     wait_for_service_timeout: 1000
     action_server_result_timeout: 900.0
     navigators: ["navigate_to_pose"]
+    # Adds the envelope check to the default tree. The tree file is set by the launch file.
+    plugin_lib_names: ["interlock_route_allowed_condition"]
     navigate_to_pose:
       plugin: nav2_bt_navigator::NavigateToPoseNavigator
     error_code_names: ["compute_path_error_code", "follow_path_error_code"]
@@ -99,7 +101,7 @@ local_costmap:
       width: 6
       height: 6
       resolution: 0.05
-      footprint: "[[1.42, 0.30], [0.40, 0.48], [-1.00, 0.48], [-1.00, -0.48], [0.40, -0.48], [1.42, -0.30]]"
+      footprint: "[[1.70, 0.42], [0.40, 0.48], [-1.00, 0.48], [-1.00, -0.48], [0.40, -0.48], [1.70, -0.42]]"
       plugins: ["obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
@@ -123,7 +125,7 @@ local_costmap:
           raytrace_max_range: 7.0
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
-        inflation_radius: 1.7
+        inflation_radius: 2.0
         cost_scaling_factor: 2.0
 
 global_costmap:
@@ -136,7 +138,7 @@ global_costmap:
       resolution: 0.05
       track_unknown_space: true
       always_send_full_costmap: true
-      footprint: "[[1.42, 0.30], [0.40, 0.48], [-1.00, 0.48], [-1.00, -0.48], [0.40, -0.48], [1.42, -0.30]]"
+      footprint: "[[1.70, 0.42], [0.40, 0.48], [-1.00, 0.48], [-1.00, -0.48], [0.40, -0.48], [1.70, -0.42]]"
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       static_layer:
         plugin: nav2_costmap_2d::StaticLayer
@@ -163,7 +165,7 @@ global_costmap:
           raytrace_max_range: 7.0
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
-        inflation_radius: 1.7
+        inflation_radius: 2.0
         cost_scaling_factor: 2.0
 
 planner_server:

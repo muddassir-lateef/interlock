@@ -12,34 +12,40 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(interlock_envelope REQUIRED)
 find_package(interlock_interfaces REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(nav2_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
-find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 
-# Scaffold only: the node is Phase 2 work and has no source yet. When
-# src/arbiter_node.cpp is written, enable this block.
-#
-# add_library(arbiter_component SHARED src/arbiter_node.cpp)
-# target_include_directories(arbiter_component PUBLIC
-#   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-#   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>)
-# ament_target_dependencies(arbiter_component
-#   geometry_msgs interlock_interfaces nav_msgs rclcpp rclcpp_components
-#   sensor_msgs tf2_ros)
-# rclcpp_components_register_node(arbiter_component
-#   PLUGIN "interlock_arbiter::ArbiterNode"
-#   EXECUTABLE arbiter_node)
-# install(TARGETS arbiter_component
-#   ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
-# install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
+add_executable(arbiter
+  src/arbiter_node.cpp
+  src/main.cpp
+  src/state_estimator.cpp
+)
+target_include_directories(arbiter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(arbiter interlock_envelope::interlock_envelope)
+ament_target_dependencies(arbiter
+  geometry_msgs interlock_interfaces nav_msgs nav2_msgs rclcpp sensor_msgs std_msgs std_srvs
+  tf2 tf2_geometry_msgs tf2_ros)
+
+install(TARGETS arbiter DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
-  find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
+  find_package(ament_cmake_ros REQUIRED)
+  find_package(launch_testing_ament_cmake REQUIRED)
+  # Isolated, so that tests running side by side cannot hear each other.
+  add_launch_test(test/test_arbiter.py TIMEOUT 120
+    RUNNER "${ament_cmake_ros_DIR}/run_test_isolated.py")
 endif()
 
 ament_package()

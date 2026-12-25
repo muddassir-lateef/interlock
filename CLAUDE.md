@@ -4,7 +4,8 @@
 forklift AMR, a safety supervisor **in the control path** gates every action, and
 an evaluation harness measures how often the model attempts something unsafe.
 
-`PROJECT_BRIEF.md` is the full specification. This file is the working summary;
+`PROJECT_BRIEF.md` is the full specification. It is kept out of the repository on purpose
+(owner's decision, 2026-12-26): never commit it. This file is the working summary;
 if they disagree, the brief wins.
 
 **The deliverable is a measured result, not a demo video.** The headline number is
@@ -13,8 +14,7 @@ never presented as a finding.
 
 ## Status
 
-Phase 1 (simulation foundation) is built and awaiting the owner's review. Do not start
-Phase 2 before it. Keep this current.
+Phases 1 and 2 are approved and committed. Phase 3 (planner) is in progress. Keep this current.
 
 ## Phases: stop for review at each boundary
 
@@ -82,7 +82,10 @@ The forklift URDF/SDF is modelled here. Do not relabel a stock robot.
 | Package | State | Contents |
 |---|---|---|
 | `interlock_interfaces` | exists | `ProposedAction`, `PredicateResult`, `EnvelopeVerdict`, `AuditRecord`, `CheckEnvelope`, `ExecutePlan` |
-| `interlock_arbiter` | build files only | C++ arbitration node (Phase 2) |
+| `interlock_envelope` | exists | The rules and their unit tests: a C++ library without ROS, and the only copy of them |
+| `interlock_arbiter` | exists | C++ arbitration node: state estimate, `~/check_envelope`, `~/halt`, `~/verdicts` |
+| `interlock_supervisor` | exists | C++ lifecycle node: `ExecutePlan`, cancelling, audit log |
+| `interlock_behavior_tree` | exists | Nav2 condition `RouteAllowed`, and the tree that uses it |
 | `interlock_hardware` | exists | `ForkActuatorSystem` hardware interface; `ForkMotion` holds the limits and has the unit tests |
 | `interlock_description` | exists | Forklift URDF, controller configuration |
 | `interlock_gazebo` | exists | `config/warehouse.yaml`, from which the world and the Nav2 map are both generated |
@@ -91,11 +94,21 @@ The forklift URDF/SDF is modelled here. Do not relabel a stock robot.
 ### Command path
 
 ```
-Nav2 -> velocity_smoother -> /cmd_vel_proposed     -> base_relay -> /base_controller/cmd_vel
-by hand or supervisor     -> /fork_command_proposed -> fork_relay -> /fork_controller/commands
+Nav2 -> velocity_smoother -> /cmd_vel_proposed      -> arbiter -> /base_controller/cmd_vel
+by hand or supervisor     -> /fork_command_proposed -> arbiter -> /fork_controller/commands
 ```
 
-The two relays check nothing. They hold the arbiter's place, and Phase 2 replaces them.
+The arbiter also rechecks accepted commands at 50 Hz and withdraws them when they become
+unsafe. The supervisor and the Nav2 condition ask it through `CheckEnvelope` and keep no
+rules or state estimate of their own. E0 is an addition to the brief's rules: it covers
+malformed commands and a halted arbiter.
+
+People are reported on `/human_presence` (polygon in `map`, empty for nobody). Pallet poses
+come from the simulator through TF, in place of perception.
+Until Phase 3 every T3 action is denied, since nobody can approve it, and `PICK` and `PLACE`
+are checked and then reported as failed because their motion is not written yet.
+If a stop cannot be confirmed the arbiter stays halted and the supervisor refuses plans until
+an operator takes it through configure and activate again.
 Fork height for the envelope comes from TF (`fork_link` in `base_footprint`).
 Pallets stay at floor level (owner's decision, 2026-12-26): E1 would forbid driving to a
 rack with the fork raised.
@@ -214,6 +227,20 @@ structured and replayable.
 - The fork makes the turning radius 1.45 m. Named locations need 0.5 m beyond that, which
   `test_warehouse.py` enforces.
 
+## Learned in Phase 2
+
+- The WSL2 clock sometimes jumps back by about a second. Tests publish their own `/clock` from
+  the monotonic clock, and the arbiter discards its state if time goes backwards.
+- Nav2 reports success while the base is still coasting, so E2 rejects a fork move sent
+  straight after. The supervisor waits for standstill.
+- Check that a load reading varies with the load. A pallet touching the fork carriage jams the
+  fork and produced a plausible 152 kg for every pallet. Its centre must be at least 1.02 m
+  ahead of `base_footprint`.
+- Nav2's lifecycle manager expects a heartbeat (bond). The supervisor has none, so it has its
+  own manager with `bond_timeout: 0`.
+- `launch_testing` tests of different packages hear each other unless run with
+  `run_test_isolated.py`.
+
 ## Commands
 
 From the repo root (it is the colcon workspace), inside Ubuntu 24.04 with Jazzy:
@@ -233,7 +260,7 @@ Run the simulation, and check it from a second terminal:
 ```bash
 ros2 launch interlock_bringup simulation.launch.py   # gui:= rviz:= render:=cpu|gpu speed:=
 ros2 run interlock_bringup go_to dock_a
-ros2 run interlock_bringup smoke_test                # [control|navigation], default both
+ros2 run interlock_bringup smoke_test                # [control|safety|navigation], default all
 ```
 
 On this machine the workspace is `~/interlock_ws` in the `Ubuntu-24.04` WSL distribution,
