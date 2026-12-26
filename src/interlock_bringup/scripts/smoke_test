@@ -401,6 +401,8 @@ def main():
         smoke.test_pallet('pallet_1', 'dock_a', locations['dock_a'])
         result = smoke.run_plan((ProposedAction.TYPE_PICK, {'pallet_id': 'pallet_2'}))
         smoke.check('E3' in result.message, f'overweight pick: {result.message}')
+        # Driving away again is not checked: it fails at times, see the limitations in the README.
+        smoke.test_pallet('pallet_1', 'aisle_3', locations['aisle_3'])
     print(f'{smoke.failures} failure(s)')
     sys.exit(1 if smoke.failures else 0)
 

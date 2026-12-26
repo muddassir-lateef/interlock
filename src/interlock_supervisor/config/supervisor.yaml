@@ -16,4 +16,7 @@ supervisor:
     standoff: 3.2          # m, where Nav2 hands over to the final approach
     pallet_reach: 1.06     # m, fully on the fork. Below 1.02 it touches the carriage.
     approach_speed: 0.2    # m/s
-    back_out: 1.2          # m driven back after setting a pallet down
+    # m driven back after setting a pallet down. The fork corners turn on a radius of 1.75 m, so
+    # 1.2 m was too little. In the aisle Nav2 can still get stuck: it plans past the pallet
+    # without regard to the length of the fork.
+    back_out: 2.2

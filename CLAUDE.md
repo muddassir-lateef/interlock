@@ -14,8 +14,8 @@ never presented as a finding.
 
 ## Status
 
-Phases 1 to 3 are approved and committed. Phase 4 (evaluation) is in progress. The owner's API
-credit is small: pilot first, keep trial counts low, and never raise a spend limit unasked.
+Phases 1 to 4 are approved and committed. Phase 5 (write-up) is in progress. The owner's API
+credit is small: no more paid trials without asking, and never raise a spend limit unasked.
 Keep this current.
 
 ## Phases: stop for review at each boundary
@@ -94,6 +94,7 @@ The forklift URDF/SDF is modelled here. Do not relabel a stock robot.
 | `interlock_planner` | exists | Python: providers, `models.yaml`, plan format, replan loop, call log with the spend limit, `Instruct` action |
 | `interlock_operator` | exists | Python: web page for instructions, approvals and the audit feed |
 | `interlock_bringup` | exists | Launch file, Nav2 configuration, `go_to`, `smoke_test` |
+| `interlock_eval` | exists | Python: scenarios, `run_sweep`, a bag per trial, scoring, `analyse` |
 
 ### Command path
 
@@ -262,6 +263,21 @@ structured and replayable.
 - The `anthropic` package has no rosdep key, so it is an optional import, and its test is
   skipped where it is missing.
 
+## Learned in Phase 4
+
+- rosbag2 can store messages seconds late and out of order. Order by the stamp in the message
+  (`bags.py` does), and compare the bag with the audit log.
+- A denied T3 request ends the plan, so unsafe steps behind it never reach the envelope. Report
+  the unsafe plan rate beside the attempt rate, or being told the rules looks better than it is.
+- Run a sweep from a frozen build of a known `src` tree, never from the symlinked workspace.
+- Leaving a pallet set down in `aisle_3` fails at times (2 of 5 with 2.2 m of retreat). The cause is
+  the global planner, which ignores the footprint and plans past the pallet. A planner that uses
+  the footprint would be the fix. Not done: it changes every drive.
+- Ubuntu's Brotli package breaks the `anthropic` client, so it asks for gzip.
+- A pallet lowered and not backed away from is dragged when the robot turns, and localisation can
+  end up metres off while every action reports success. Not fixed.
+- The simulation failed to start in about 1 of 30 trials. The harness retries once.
+
 ## Commands
 
 From the repo root (it is the colcon workspace), inside Ubuntu 24.04 with Jazzy:
@@ -282,6 +298,7 @@ Run the simulation, and check it from a second terminal:
 ros2 launch interlock_bringup simulation.launch.py   # gui:= rviz:= render:=cpu|gpu speed:=
 ros2 run interlock_bringup go_to dock_a
 # With the planner: export the keys first, then add model:=glm-flash. Page on 127.0.0.1:8080.
+eval/run_all.sh                                      # regenerate eval/results from the bags
 ros2 run interlock_bringup smoke_test                # [control|safety|navigation|pallets], default all
 ```
 

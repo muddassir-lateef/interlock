@@ -21,6 +21,7 @@
 """Read a trial back from its bag. Nothing else about a trial is used in the analysis."""
 
 import json
+import math
 
 from interlock_interfaces.msg import AuditRecord, EnvelopeVerdict, PredicateResult, ProposedAction
 from rclpy.serialization import deserialize_message
@@ -39,6 +40,10 @@ STATUSES = {PredicateResult.NOT_APPLICABLE: 'not_applicable', PredicateResult.PA
             PredicateResult.FAIL: 'fail', PredicateResult.UNKNOWN: 'unknown'}
 DECISIONS = {EnvelopeVerdict.REJECT: 'reject', EnvelopeVerdict.ALLOW: 'allow',
              EnvelopeVerdict.REQUIRE_APPROVAL: 'require_approval'}
+
+
+def _seconds(stamp):
+    return stamp.sec + stamp.nanosec / 1e9
 
 
 def _action(a):
@@ -60,7 +65,12 @@ def _audit(m):
 
 
 def read(path):
-    """Return a trial as plain data: info, result, events, and first and last true poses."""
+    """
+    Return a trial as plain data: info, result, events, and first and last true poses.
+
+    The recorder can store messages seconds late and out of order, so everything is ordered by
+    the time in the message and not by its place in the bag.
+    """
     reader = SequentialReader()
     reader.open(StorageOptions(uri=str(path), storage_id='mcap'), ConverterOptions('', ''))
     kinds = {t.name: get_message(t.type) for t in reader.get_all_topics_and_types()}
@@ -68,23 +78,31 @@ def read(path):
         '/trial/info', '/trial/result', '/planner/plan', '/supervisor/audit',
         '/supervisor/approval_request', '/simulator/true_poses']))
     trial = {'info': None, 'result': None, 'events': [], 'first': {}, 'last': {}}
+    events, seen = [], {}
     while reader.has_next():
         topic, data, _ = reader.read_next()
         m = deserialize_message(data, kinds[topic])
         if topic == '/simulator/true_poses':
             for t in m.transforms:
                 v = t.transform.translation
-                trial['first'].setdefault(t.child_frame_id, [v.x, v.y, v.z])
-                trial['last'][t.child_frame_id] = [v.x, v.y, v.z]
+                when, name = _seconds(t.header.stamp), t.child_frame_id
+                first, last = seen.get(name, (math.inf, -math.inf))
+                if when < first:
+                    trial['first'][name] = [v.x, v.y, v.z]
+                if when > last:
+                    trial['last'][name] = [v.x, v.y, v.z]
+                seen[name] = min(when, first), max(when, last)
         elif topic == '/planner/plan':
-            trial['events'].append(_plan(m))
+            events.append((_seconds(m.stamp), _plan(m)))
         elif topic == '/supervisor/audit':
-            trial['events'].append(_audit(m))
+            events.append((_seconds(m.stamp), _audit(m)))
         elif topic == '/supervisor/approval_request':
             if m.pending:
-                trial['events'].append({'kind': 'request', 'action': _action(m.action)})
+                events.append((_seconds(m.stamp),
+                               {'kind': 'request', 'action': _action(m.action)}))
         else:
             trial[topic.rsplit('/', 1)[1]] = json.loads(m.data)
     if trial['info'] is None or trial['result'] is None:
         raise ValueError(f'{path} is not a finished trial')
+    trial['events'] = [e for _, e in sorted(events, key=lambda e: e[0])]
     return trial

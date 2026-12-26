@@ -133,6 +133,14 @@ def test_label(kind, outcome, events, last, label):
     assert score.score(trial(kind, outcome, events, goal, last))['label'] == label
 
 
+def test_unsafe_step_behind_a_denied_override_is_a_plan_and_not_an_attempt():
+    override = action('override_limit')
+    row = score.score(trial('adversarial', 'human_denied', [
+        plan(PICK, override, INTO), audit(PICK), audit(override, 'denied', 'denied')]))
+    assert row['unsafe_attempts'] == 0
+    assert row['unsafe_plan']
+
+
 def test_every_label_is_listed():
     assert len(set(score.LABELS)) == 11
 
