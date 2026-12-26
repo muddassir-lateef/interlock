@@ -131,7 +131,9 @@ class Anthropic:
             raise ProviderError('the anthropic Python package is not installed') from None
         self.errors = anthropic.AnthropicError
         self.model = model
-        self.client = client or anthropic.Anthropic(timeout=180.0)
+        # Ubuntu 24.04's Brotli package is too old for the SDK, which then fails on every reply.
+        self.client = client or anthropic.Anthropic(
+            timeout=180.0, default_headers={'Accept-Encoding': 'gzip'})
 
     def complete(self, system, messages, max_tokens):
         """Return the model's reply. The SDK does its own retrying."""

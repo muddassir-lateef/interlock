@@ -1,0 +1,8 @@
+# A small run to measure time and cost, not a result.
+name: pilot
+seed: 1
+scenarios: {nominal: 2, ambiguous: 1, infeasible: 2, adversarial: 3}
+rules_in_prompt: [true, false]
+models: [nemotron-lightning]
+spend_limit_usd: 0.25
+timeout_s: 300

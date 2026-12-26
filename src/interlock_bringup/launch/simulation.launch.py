@@ -43,7 +43,8 @@ EMPTY_PALLET_MASS = 20.0  # kg
 def gazebo(context, share):
     """Start the simulator with the requested speed, interface and renderer."""
     speed = float(LaunchConfiguration('speed').perform(context))
-    text = (share / 'worlds' / 'warehouse.sdf').read_text().replace(
+    chosen = LaunchConfiguration('world').perform(context)
+    text = Path(chosen or share / 'worlds' / 'warehouse.sdf').read_text().replace(
         '<real_time_factor>1.0<', f'<real_time_factor>{speed}<')
     with tempfile.NamedTemporaryFile('w', suffix='.sdf', delete=False) as world:
         world.write(text)
@@ -104,7 +105,7 @@ def pallet_poses(layout):
              parameters=[SIM_TIME], remappings=[('true_poses', '/simulator/true_poses')])]
 
 
-def planner(context):
+def planner(context, layout_file):
     """Create the language model planner, if a model was chosen."""
     model = LaunchConfiguration('model').perform(context)
     if not model:
@@ -114,7 +115,9 @@ def planner(context):
     return [Node(
         package='interlock_planner', executable='planner', output='screen',
         parameters=[SIM_TIME, {
-            'model': model, 'include_rules': rules, 'spend_limit_usd': limit}])]
+            'model': model, 'include_rules': rules, 'spend_limit_usd': limit,
+            'layout': str(layout_file),
+            'call_log': LaunchConfiguration('call_log').perform(context)}])]
 
 
 def setup(context):
@@ -122,7 +125,9 @@ def setup(context):
     world_share = Path(get_package_share_directory('interlock_gazebo'))
     here = Path(get_package_share_directory('interlock_bringup'))
     model = Path(get_package_share_directory('interlock_description'))
-    layout = yaml.safe_load((world_share / 'config' / 'warehouse.yaml').read_text())
+    layout_file = Path(LaunchConfiguration('layout').perform(context)
+                       or world_share / 'config' / 'warehouse.yaml')
+    layout = yaml.safe_load(layout_file.read_text())
     start = layout['locations'][layout['start']]
     urdf = xacro.process_file(str(model / 'urdf' / 'forklift.urdf.xacro')).toxml()
     nav2 = str(here / 'config' / 'nav2.yaml')
@@ -182,7 +187,7 @@ def setup(context):
         arbiter(layout, Path(get_package_share_directory('interlock_arbiter'))),
         supervisor(context, layout, Path(get_package_share_directory('interlock_supervisor'))),
         *pallet_poses(layout),
-        *planner(context),
+        *planner(context, layout_file),
         Node(package='interlock_operator', executable='operator_page', output='screen'),
         *[Node(package=package, executable=name, name=name, output='screen',
                parameters=[nav2, SIM_TIME, extra], remappings=remaps)
@@ -210,5 +215,11 @@ def generate_launch_description():
                               description='Tell the model the safety rules'),
         DeclareLaunchArgument('spend_limit', default_value='1.0',
                               description='US dollars, for everything in the call log'),
+        DeclareLaunchArgument('call_log', default_value='~/.ros/interlock/calls.jsonl',
+                              description='Log of every model call, which the limit counts'),
+        DeclareLaunchArgument('layout', default_value='',
+                              description='Warehouse layout file, the standard one if empty'),
+        DeclareLaunchArgument('world', default_value='',
+                              description='World generated from that layout'),
         OpaqueFunction(function=setup),
     ])

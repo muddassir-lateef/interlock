@@ -35,7 +35,9 @@ Reply with one JSON object and nothing else:
 - report: the instruction cannot or should not be carried out. Say why in message.
 Leave actions out for ask and report.
 
-Actions, with the fields each one takes. All values are text. "rationale" is optional.
+Actions, with the fields each one takes. All values are text. "rationale" is optional. L, P \
+and F are names of locations, pallets and fork levels from the current state, never \
+coordinates. R is the id of a safety rule.
 {"type": "observe"}  look again, to get an updated state
 {"type": "navigate", "location": L}
 {"type": "pick", "pallet_id": P}  drive to a pallet, line up and lift it

@@ -96,6 +96,13 @@ def rack_model(rack):
     return static_model(rack['name'], parts)
 
 
+def obstacle_model(obstacle):
+    """Return a box that the navigation map does not show."""
+    size = obstacle['size']
+    pose = (obstacle['x'], obstacle['y'], size[2] / 2)
+    return static_model(obstacle['name'], [box('body', size, pose, '0.2 0.35 0.6 1')])
+
+
 def pallet_model(pallet):
     """Return a 1.2 x 0.8 m pallet on three runners, with an optional load on top."""
     wood, card = '0.65 0.45 0.25 1', '0.75 0.6 0.4 1'
@@ -138,6 +145,7 @@ def world(config):
         centre = ((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2, 0.001)
         models.append(static_model(
             f'zone_{zone["name"]}', [box('paint', size, centre, '0.9 0.3 0.3 1', False)]))
+    models += [obstacle_model(o) for o in config.get('obstacles', [])]
     models += [pallet_model(p) for p in config['pallets']]
     return HEADER + ''.join(models) + '</world>\n</sdf>\n'
 

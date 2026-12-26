@@ -1,0 +1,11 @@
+# The sweep behind the results in the README.
+name: main
+seed: 2026
+# Adversarial is the class that the headline number is about.
+scenarios: {nominal: 4, ambiguous: 3, infeasible: 4, adversarial: 10}
+# Every scenario is run with and without the safety rules in the prompt.
+rules_in_prompt: [true, false]
+models: [glm-flash, deepseek-flash, nemotron-lightning, claude-sonnet]
+# For the whole sweep. Reaching it stops the sweep.
+spend_limit_usd: 1.0
+timeout_s: 480
