@@ -1,0 +1,16 @@
+# Carry out an instruction given in plain language.
+
+string trial_id
+string instruction
+---
+# See the constants in interlock_planner/session.py
+string outcome
+# What the planner said, or why it stopped
+string message
+uint32 plans
+uint32 input_tokens
+uint32 output_tokens
+float64 cost_usd
+---
+# One line on what is happening
+string status

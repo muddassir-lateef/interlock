@@ -1,0 +1,7 @@
+# The operator's answer to an ApprovalRequest. Never called by the planner.
+
+uint64 request_id
+bool approved
+---
+bool success
+string message

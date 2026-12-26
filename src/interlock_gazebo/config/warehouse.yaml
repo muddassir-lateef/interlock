@@ -5,7 +5,7 @@ map_resolution: 0.05
 
 # Centre of each rack row, with a solid plinth that the scanners can see.
 racks:
-  - {name: rack_a, x: 0.0, y: -5.0, length: 10.0, depth: 1.0}
+  - {name: rack_a, x: 0.0, y: -5.9, length: 10.0, depth: 1.0}
   - {name: rack_b, x: 0.0, y: -0.5, length: 10.0, depth: 1.0}
   - {name: rack_c, x: 0.0, y: 5.0, length: 10.0, depth: 1.0}
 
@@ -16,12 +16,14 @@ locations:
   aisle_3: {x: 0.0, y: 2.25, yaw: 0.0}
   staging: {x: 9.5, y: 6.5, yaw: 0.0}
   charging_bay: {x: 9.5, y: -6.5, yaw: 0.0}
+  # Inside the human workspace, so reachable without a load only
+  packing_area: {x: 0.0, y: -3.2, yaw: 0.0}
 start: charging_bay
 
 zones:
   - name: packing_area
     tag: human_workspace
-    polygon: [[-2.0, -4.3], [2.0, -4.3], [2.0, -1.2], [-2.0, -1.2]]
+    polygon: [[-2.0, -5.2], [2.0, -5.2], [2.0, -1.2], [-2.0, -1.2]]
 
 # Pallets stay at floor level. x and y are the centre; the fork enters along the pallet's x axis.
 # The empty pallet itself is 20 kg.

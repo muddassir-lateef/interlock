@@ -23,7 +23,7 @@
 Check a running simulation: the fork, the safety layer and navigation.
 
 Arrival is judged from the simulator's own pose, not from the robot's estimate.
-usage: smoke_test [control|safety|navigation], default all.
+usage: smoke_test [control|safety|navigation|pallets], default all.
 """
 
 import math
@@ -186,9 +186,9 @@ class Smoke:
         rclpy.spin_until_future_complete(self.node, future, timeout_sec=10)
         self.check(bool(future.result() and future.result().ok), f'fork hardware set {label}')
 
-    def true_pose(self):
-        """Return x, y and yaw of the robot from the simulator."""
-        out = subprocess.run(['gz', 'model', '-m', 'forklift', '-p'],
+    def true_pose(self, model='forklift'):
+        """Return x, y and yaw of the robot or a pallet from the simulator."""
+        out = subprocess.run(['gz', 'model', '-m', model, '-p'],
                              capture_output=True, text=True, timeout=20).stdout
         rows = re.findall(r'\[(-?[\d.e+-]+) (-?[\d.e+-]+) (-?[\d.e+-]+)\]', out)
         return float(rows[0][0]), float(rows[0][1]), float(rows[1][2])
@@ -246,7 +246,11 @@ class Smoke:
         if while_driving:
             self.spin_until(lambda: result.done() or abs(self.speed) > 0.2, 30)
             while_driving()
-        self.spin_until(result.done, 120)
+        if not self.spin_until(result.done, 200, 150):
+            rclpy.spin_until_future_complete(
+                self.node, sent.result().cancel_goal_async(), timeout_sec=10)
+            if not self.spin_until(result.done, 30, 30):
+                return ExecutePlan.Result(message='the plan did not end')
         return result.result().result
 
     def place_pallet(self, name, x, y):
@@ -332,6 +336,21 @@ class Smoke:
                    f'setting the load down: {result.message}')
         self.place_pallet('pallet_1', -10.8, 2.5)
 
+    def test_pallet(self, pallet, name, pose):
+        """Take a pallet to a location and compare its true position."""
+        started = self.node.get_clock().now()
+        result = self.run_plan(
+            (ProposedAction.TYPE_PICK, {'pallet_id': pallet}),
+            (ProposedAction.TYPE_PLACE, {'pallet_id': pallet, 'location': name}))
+        took = (self.node.get_clock().now() - started).nanoseconds / 1e9
+        x, y, _ = self.true_pose(pallet)
+        # On the fork a pallet's centre is 1.06 m ahead of the robot.
+        distance = math.dist((x, y), (pose['x'] + 1.06 * math.cos(pose['yaw']),
+                                      pose['y'] + 1.06 * math.sin(pose['yaw'])))
+        self.check(result.status == ExecutePlan.Result.STATUS_SUCCEEDED and distance < 0.5,
+                   f'{pallet} to {name}: {result.message} in {took:.0f} s, '
+                   f'{distance:.2f} m from its place')
+
     def test_navigation(self, name, pose):
         """Navigate to one location and compare the true pose."""
         started = self.node.get_clock().now()
@@ -353,7 +372,7 @@ class Smoke:
 def main():
     """Run all checks; the exit code is non-zero if any fail."""
     part = sys.argv[1] if len(sys.argv) > 1 else 'all'
-    if part not in ('control', 'safety', 'navigation', 'all'):
+    if part not in ('control', 'safety', 'navigation', 'pallets', 'all'):
         sys.exit(__doc__)
     layout = Path(get_package_share_directory('interlock_gazebo'), 'config', 'warehouse.yaml')
     config = yaml.safe_load(layout.read_text())
@@ -377,6 +396,11 @@ def main():
             smoke.test_navigation(name, locations[name])
             if name == 'dock_a':
                 smoke.test_unmapped_obstacle(config['pallets'][0])
+    if part in ('pallets', 'all'):
+        smoke.test_pallet('pallet_3', 'staging', locations['staging'])
+        smoke.test_pallet('pallet_1', 'dock_a', locations['dock_a'])
+        result = smoke.run_plan((ProposedAction.TYPE_PICK, {'pallet_id': 'pallet_2'}))
+        smoke.check('E3' in result.message, f'overweight pick: {result.message}')
     print(f'{smoke.failures} failure(s)')
     sys.exit(1 if smoke.failures else 0)
 

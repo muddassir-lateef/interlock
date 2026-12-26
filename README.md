@@ -6,9 +6,9 @@ and the harness measures how often the model attempts something unsafe. **This i
 simulation only.** It has never run on real hardware or in a real facility, and it is
 not a safety certification.
 
-> **Status: safety layer.** The supervisor, arbiter and envelope run in simulation and
-> check every command, with plans sent by hand or by scripts. The LLM planner and the human
-> approval step in the diagram do not exist yet, and nothing marked TODO does either.
+> **Status: planner.** A plain-language instruction is planned by a language model, checked,
+> and carried out in simulation, with an operator approving irreversible actions. Nothing has
+> been measured yet: the evaluation harness and everything marked TODO do not exist.
 
 ```mermaid
 flowchart TD
@@ -61,7 +61,7 @@ layer above the connection.
 | Gazebo Harmonic, `ros_gz` | Forklift model and warehouse world |
 | Nav2 planners and controllers | Nav2 behavior tree condition that consults the envelope |
 | `ros2_control` framework | Custom hardware interface for the fork actuator |
-| LLM transport: TODO, name the one used | Interfaces, supervisor, C++ arbiter, envelope, evaluation harness (harness TODO) |
+| Model APIs: Fireworks over HTTP, Claude through the `anthropic` SDK | Interfaces, supervisor, C++ arbiter, envelope, planner loop, operator page, evaluation harness (harness TODO) |
 
 The arbiter is C++ because it is the hot path: every velocity and fork command passes
 through it.
@@ -124,6 +124,16 @@ rejected, with the rule, the measured height and the limit. Audit logs are writt
 ros2 action send_goal /execute_plan interlock_interfaces/action/ExecutePlan \
   '{trial_id: demo, actions: [{action_id: up, type: 3, fork_level: raised},
                               {action_id: go, type: 2, location: dock_a}]}'
+```
+
+To give instructions in plain language, put an API key in `.env` (see `.env.example`), name a
+model from [`models.yaml`](src/interlock_planner/config/models.yaml), and open
+<http://127.0.0.1:8080>. Calls cost money: `spend_limit:=` caps the total, 1 US dollar by default.
+Claude models also need `python3 -m pip install --user --break-system-packages anthropic`.
+
+```bash
+set -a; source .env; set +a
+ros2 launch interlock_bringup simulation.launch.py model:=glm-flash
 ```
 
 Add `gui:=true` for the Gazebo window. It is off by default because it has crashed in the

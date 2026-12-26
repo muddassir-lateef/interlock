@@ -30,10 +30,14 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "interlock_interfaces/action/execute_plan.hpp"
+#include "geometry_msgs/msg/twist_stamped.hpp"
+#include "interlock_interfaces/msg/approval_request.hpp"
 #include "interlock_interfaces/msg/audit_record.hpp"
 #include "interlock_interfaces/msg/envelope_verdict.hpp"
+#include "interlock_interfaces/srv/approve.hpp"
 #include "interlock_interfaces/srv/check_envelope.hpp"
 #include "interlock_supervisor/audit_log.hpp"
 #include "nav2_msgs/action/compute_path_to_pose.hpp"
@@ -46,6 +50,8 @@
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 #include "std_srvs/srv/set_bool.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
 
 namespace interlock_supervisor
 {
@@ -68,6 +74,8 @@ private:
   using Action = interlock_interfaces::msg::ProposedAction;
   using Record = interlock_interfaces::msg::AuditRecord;
   using Verdict = interlock_interfaces::msg::EnvelopeVerdict;
+  using ApprovalRequest = interlock_interfaces::msg::ApprovalRequest;
+  using Approve = interlock_interfaces::srv::Approve;
   using CheckEnvelope = interlock_interfaces::srv::CheckEnvelope;
   using ComputePath = nav2_msgs::action::ComputePathToPose;
   using Navigate = nav2_msgs::action::NavigateToPose;
@@ -96,11 +104,30 @@ private:
   void run_plan(const std::shared_ptr<GoalHandle> & goal, ExecutePlan::Result & result);
   std::optional<std::string> invalid(const ExecutePlan::Goal & goal, std::size_t index) const;
   void perform(const Action & action, Record & record);
-  void navigate(const Location & location, Record & record);
-  void move_fork(double target, Record & record);
+  bool approve(const Action & action, Record & record);
+
+  // Motions return true when done. Otherwise the record says what went wrong.
+  bool navigate(const Location & location, Record & record);
+  bool move_fork(double target, Record & record);
+  bool approach(const std::string & pallet, Record & record);
+  bool drive_straight(double distance, Record & record);
+  bool pick(const std::string & pallet, const Location & standoff, Record & record);
+  bool set_down(Record & record);
+  bool drive_blocked(const rclcpp::Time & since, Record & record);
+  void propose(double speed, double turn_rate);
+
+  /// A pallet's pose, turned by half a turn if needed so that it faces the same way as frame.
+  std::optional<Location> pallet_pose(
+    const std::string & pallet, const std::string & frame, double * height = nullptr) const;
+  /// The pallet that is lifted off the floor by the fork, or an empty string.
+  std::string carried() const;
+  /// Choose the side to pick a pallet from, and append the final approach to the route.
+  std::optional<Location> plan_pick(
+    const std::string & pallet, nav_msgs::msg::Path & route, std::string & error);
   std::optional<nav_msgs::msg::Path> compute_path(const Location & location, std::string & error);
   std::optional<Verdict> check(
-    const Action & action, double fork_target, const nav_msgs::msg::Path & route);
+    const Action & action, double fork_target, const nav_msgs::msg::Path & route,
+    bool approved = false);
   bool stop_robot();
   bool set_halt(bool halt);
   bool stationary() const;
@@ -120,6 +147,12 @@ private:
   double action_timeout_{0.0};
   double stop_timeout_{0.0};
   double blocked_timeout_{0.0};
+  double approval_timeout_{0.0};
+  double standoff_{0.0};
+  double pallet_reach_{0.0};
+  double back_out_{0.0};
+  double approach_speed_{0.0};
+  std::vector<std::string> pallets_;
 
   std::thread worker_;
   std::atomic<bool> busy_{false};
@@ -137,6 +170,9 @@ private:
   double fork_position_{0.0};
   double fork_speed_{0.0};
   std::map<std::string, Blocked> blocked_;
+  std::uint64_t request_id_{0};           // of the latest approval request
+  bool awaiting_approval_{false};
+  std::optional<bool> approval_;
 
   rclcpp::CallbackGroup::SharedPtr group_;
   rclcpp_action::Server<ExecutePlan>::SharedPtr server_;
@@ -144,6 +180,11 @@ private:
   rclcpp_action::Client<Navigate>::SharedPtr navigate_client_;
   rclcpp::Client<CheckEnvelope>::SharedPtr check_client_;
   rclcpp::Client<SetBool>::SharedPtr halt_client_;
+  rclcpp::Service<Approve>::SharedPtr approve_service_;
+  rclcpp::Publisher<ApprovalRequest>::SharedPtr approval_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr velocity_pub_;
+  std::shared_ptr<tf2_ros::Buffer> tf_;
+  std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr fork_pub_;
   rclcpp::Publisher<Record>::SharedPtr audit_pub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;

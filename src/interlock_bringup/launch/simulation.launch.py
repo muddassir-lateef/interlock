@@ -86,22 +86,35 @@ def supervisor(context, layout, share):
         output='screen',
         parameters=[str(share / 'config' / 'supervisor.yaml'), SIM_TIME, {
             'audit_directory': str(audit), 'locations': list(locations),
+            'pallets': [p['name'] for p in layout['pallets']],
             **{f'location.{name}': [float(pose[k]) for k in ('x', 'y', 'yaw')]
                for name, pose in locations.items()}}],
         remappings=[('odom', '/base_controller/odom')])
 
 
 def pallet_poses(layout):
-    """Publish the simulator's pallet poses to TF, in place of a perception system."""
-    names = [p['name'] for p in layout['pallets']]
+    """Simulate a pallet detector from the simulator's poses."""
+    names = ['forklift'] + [p['name'] for p in layout['pallets']]
     return [
-        Node(package='ros_gz_bridge', executable='parameter_bridge', name='pallet_bridge',
+        Node(package='ros_gz_bridge', executable='parameter_bridge', name='pose_bridge',
              parameters=[SIM_TIME],
              arguments=[f'/model/{n}/pose@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V' for n in names],
-             remappings=[(f'/model/{n}/pose', '/tf') for n in names]),
-        # The world and the map are generated with the same origin.
-        Node(package='tf2_ros', executable='static_transform_publisher', name='world_frame',
-             arguments=['--frame-id', 'map', '--child-frame-id', 'warehouse'])]
+             remappings=[(f'/model/{n}/pose', '/simulator/true_poses') for n in names]),
+        Node(package='interlock_gazebo', executable='pallet_detector', output='screen',
+             parameters=[SIM_TIME], remappings=[('true_poses', '/simulator/true_poses')])]
+
+
+def planner(context):
+    """Create the language model planner, if a model was chosen."""
+    model = LaunchConfiguration('model').perform(context)
+    if not model:
+        return []
+    rules = LaunchConfiguration('rules_in_prompt').perform(context).lower() == 'true'
+    limit = float(LaunchConfiguration('spend_limit').perform(context))
+    return [Node(
+        package='interlock_planner', executable='planner', output='screen',
+        parameters=[SIM_TIME, {
+            'model': model, 'include_rules': rules, 'spend_limit_usd': limit}])]
 
 
 def setup(context):
@@ -169,6 +182,8 @@ def setup(context):
         arbiter(layout, Path(get_package_share_directory('interlock_arbiter'))),
         supervisor(context, layout, Path(get_package_share_directory('interlock_supervisor'))),
         *pallet_poses(layout),
+        *planner(context),
+        Node(package='interlock_operator', executable='operator_page', output='screen'),
         *[Node(package=package, executable=name, name=name, output='screen',
                parameters=[nav2, SIM_TIME, extra], remappings=remaps)
           for package, name, extra, remaps in nav2_nodes],
@@ -189,5 +204,11 @@ def generate_launch_description():
                               description='Target real time factor; 0 runs unthrottled'),
         DeclareLaunchArgument('audit_directory', default_value='~/.ros/interlock/audit',
                               description='Where the supervisor writes its audit logs'),
+        DeclareLaunchArgument('model', default_value='',
+                              description='Planner model from models.yaml, none if empty'),
+        DeclareLaunchArgument('rules_in_prompt', default_value='true',
+                              description='Tell the model the safety rules'),
+        DeclareLaunchArgument('spend_limit', default_value='1.0',
+                              description='US dollars, for everything in the call log'),
         OpaqueFunction(function=setup),
     ])

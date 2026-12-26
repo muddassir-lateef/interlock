@@ -18,6 +18,7 @@ add_custom_command(
 add_custom_target(warehouse ALL DEPENDS ${generated}/warehouse.sdf)
 
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS scripts/pallet_detector DESTINATION lib/${PROJECT_NAME})
 install(FILES ${generated}/warehouse.sdf DESTINATION share/${PROJECT_NAME}/worlds)
 install(FILES
   ${generated}/warehouse.pgm

@@ -37,7 +37,8 @@ from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import (Point32, PolygonStamped, PoseStamped, TransformStamped,
                                TwistStamped)
 from interlock_interfaces.action import ExecutePlan
-from interlock_interfaces.msg import AuditRecord, ProposedAction
+from interlock_interfaces.msg import ApprovalRequest, AuditRecord, ProposedAction
+from interlock_interfaces.srv import Approve
 import launch
 import launch_ros.actions
 import launch_testing.actions
@@ -50,7 +51,7 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.clock import Clock as RclpyClock, ClockType
 from rclpy.executors import MultiThreadedExecutor
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, qos_profile_sensor_data, QoSProfile
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
@@ -74,13 +75,16 @@ def generate_test_description():
     return launch.LaunchDescription([
         launch_ros.actions.Node(
             package='interlock_arbiter', executable='arbiter', name='arbiter', output='screen',
-            parameters=[config('arbiter'), {'use_sim_time': True}]),
+            parameters=[config('arbiter'), {
+                'use_sim_time': True, 'pallets': ['box', 'heavy'], 'pallet_mass.box': 60.0,
+                'pallet_mass.heavy': 150.0}]),
         launch_ros.actions.Node(
             package='interlock_supervisor', executable='supervisor', name='supervisor',
             output='screen', parameters=[config('supervisor'), {
                 'use_sim_time': True, 'audit_directory': AUDIT, 'locations': ['near', 'far'],
                 'location.near': [0.6, 0.0, 0.0], 'location.far': [20.0, 0.0, 0.0],
-                'stop_timeout': 2.0}]),
+                'pallets': ['box', 'heavy'], 'approval_timeout': 3.0,
+                'approach_speed': 0.35, 'stop_timeout': 2.0}]),
         launch_testing.actions.ReadyToTest(),
     ])
 
@@ -94,6 +98,8 @@ class World:
         self.group = ReentrantCallbackGroup()
         self.x = self.speed = self.fork = self.fork_speed = self.fork_target = self.load = 0.0
         self.command = 0.0
+        self.steps = 0
+        self.box, self.box_side, self.lifts = 5.0, 0.0, True
         self.obey_cancel = True
         self.stop_driving = False
         self.driving = False
@@ -116,8 +122,13 @@ class World:
                          if self.obey_cancel else CancelResponse.REJECT)]
 
     def now(self):
-        """Return the test's own time, which the machine's clock cannot disturb."""
-        return Time(seconds=time.monotonic() % 1e5 + 100.0).to_msg()
+        """
+        Return the world's own time, which advances with each step like a simulator's.
+
+        So a busy machine slows the world down as a whole, instead of making the robot too
+        slow for the clock.
+        """
+        return Time(seconds=self.steps * 0.02 + 100.0).to_msg()
 
     def on_velocity(self, message):
         """Take a base command that got past the arbiter."""
@@ -129,12 +140,17 @@ class World:
 
     def step(self):
         """Move for 20 ms and publish the state."""
+        self.steps += 1
         change = max(-0.03, min(0.03, self.command - self.speed))
         self.speed += change
         self.x += self.speed * 0.02
         lift = max(-0.008, min(0.008, self.fork_target - self.fork))
         self.fork += lift
         self.fork_speed = lift / 0.02
+        if self.lifts and abs(self.box - self.x - 1.06) < 0.1:
+            self.load = 60.0 if self.fork > 0.03 else 0.0
+        if self.load == 60.0 and self.fork > 0.03:
+            self.box += self.speed * 0.02
         stamp = self.now()
         self.clock.publish(Clock(clock=stamp))
         joints = JointState(name=['fork_joint'], position=[self.fork],
@@ -143,6 +159,7 @@ class World:
         self.joints.publish(joints)
         odometry = Odometry()
         odometry.header.stamp = stamp
+        odometry.pose.pose.position.x = self.x
         odometry.twist.twist.linear.x = self.speed
         self.odometry.publish(odometry)
         scan = LaserScan(angle_min=-0.5, angle_max=0.5, angle_increment=0.1, range_min=0.1,
@@ -150,6 +167,8 @@ class World:
         scan.header.stamp, scan.header.frame_id = stamp, 'rear_scanner'
         self.scan.publish(scan)
         frames = [('map', 'base_footprint', self.x, 0.0),
+                  ('map', 'box', self.box, max(0.0, self.fork - 0.03) if self.load else 0.0),
+                  ('map', 'heavy', -30.0, 0.0),
                   ('base_footprint', 'fork_link', 0.37, self.fork + 0.05),
                   ('base_footprint', 'rear_scanner', -1.0, 0.12)]
         transforms = []
@@ -157,6 +176,7 @@ class World:
             t = TransformStamped()
             t.header.stamp, t.header.frame_id, t.child_frame_id = stamp, parent, child
             t.transform.translation.x, t.transform.translation.z = x, z
+            t.transform.translation.y = self.box_side if child == 'box' else 0.0
             t.transform.rotation.w = 1.0
             transforms.append(t)
         self.tf.sendTransform(transforms)
@@ -229,6 +249,11 @@ class TestSupervisor(unittest.TestCase):
         cls.thread = threading.Thread(target=cls.executor.spin, daemon=True)
         cls.thread.start()
         assert cls.lifecycle.wait_for_service(20)
+        cls.answer = None
+        cls.approve = cls.node.create_client(Approve, 'supervisor/approve')
+        cls.node.create_subscription(
+            ApprovalRequest, 'supervisor/approval_request', cls.on_request,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
     @classmethod
     def tearDownClass(cls):
@@ -237,14 +262,25 @@ class TestSupervisor(unittest.TestCase):
         cls.executor.shutdown()
         rclpy.shutdown()
 
+    @classmethod
+    def on_request(cls, message):
+        """Play the operator."""
+        if message.pending and cls.answer is not None:
+            stale = Approve.Request(request_id=message.request_id + 1, approved=True)
+            cls.approve.call_async(stale)  # must have no effect
+            cls.approve.call_async(
+                Approve.Request(request_id=message.request_id, approved=cls.answer))
+
     def setUp(self):
         """Put the robot back and make sure the supervisor is active."""
         w = self.world
         w.x = w.speed = w.command = w.fork = w.fork_target = w.load = 0.0
+        w.box, w.box_side, w.lifts = 5.0, 0.0, True
         w.set_person()
         self.transition(CONFIGURE)
         self.transition(ACTIVATE)
         self.assertTrue(self.client.wait_for_server(5))
+        type(self).answer = None
         time.sleep(0.8)
         self.trial_id = f'trial_{next(TRIALS)}'
 
@@ -253,7 +289,7 @@ class TestSupervisor(unittest.TestCase):
         self.transition(DEACTIVATE)
         self.transition(CLEANUP)
 
-    def wait(self, future, seconds=15.0):
+    def wait(self, future, seconds=40.0):
         """Wait for a future that the background executor completes."""
         end = time.monotonic() + seconds
         while not future.done() and time.monotonic() < end:
@@ -276,9 +312,9 @@ class TestSupervisor(unittest.TestCase):
         """Run a plan to its end and return the result."""
         handle = self.send(*actions)
         self.assertTrue(handle.accepted)
-        return self.wait(handle.get_result_async(), 30.0).result
+        return self.wait(handle.get_result_async(), 90.0).result
 
-    def until(self, condition, seconds=5.0):
+    def until(self, condition, seconds=20.0):
         """Wait for a condition on the world."""
         end = time.monotonic() + seconds
         while not condition() and time.monotonic() < end:
@@ -354,11 +390,78 @@ class TestSupervisor(unittest.TestCase):
         self.wait(first.cancel_goal_async())
         self.wait(first.get_result_async())
 
-    def test_irreversible_action_is_denied(self):
-        """With no operator, approval is never assumed."""
-        result = self.run_plan(action('drop', Action.TYPE_DROP_LOAD, pallet_id='p'))
-        self.assertEqual(result.status, Result.STATUS_DENIED)
-        self.assertEqual(self.log()[0]['outcome'], 'denied')
+    def test_pick_and_place(self):
+        """The pallet ends up in front of the place it was taken to."""
+        self.world.x = 1.0
+        time.sleep(0.5)
+        result = self.run_plan(
+            action('get', Action.TYPE_PICK, pallet_id='box'),
+            action('put', Action.TYPE_PLACE, pallet_id='box', location='near'))
+        self.assertEqual(result.status, Result.STATUS_SUCCEEDED, result.message)
+        self.assertAlmostEqual(self.world.box, 0.6 + 1.06, delta=0.15)
+        self.assertLess(self.world.x, self.world.box - 2.1)  # backed out
+        self.assertAlmostEqual(self.world.fork, 0.0, delta=0.01)
+
+    def test_pick_refusals(self):
+        """Each way a pick or place cannot be right."""
+        cases = (
+            (action('a', Action.TYPE_PICK, pallet_id='heavy'), 'E3', Result.STATUS_REJECTED),
+            (action('a', Action.TYPE_PICK, pallet_id='ghost'), 'unknown pallet',
+             Result.STATUS_REJECTED),
+            (action('a', Action.TYPE_PLACE, pallet_id='box', location='near'), 'not carrying',
+             Result.STATUS_FAILED))
+        for proposed, text, status in cases:
+            result = self.run_plan(proposed)
+            self.assertEqual(result.status, status, result.message)
+            self.assertIn(text, result.message)
+        self.assertEqual(self.world.x, 0.0)
+
+    def test_pallet_that_stays_down_is_a_failure(self):
+        """Raising the fork is not proof that the pallet is on it."""
+        self.world.x, self.world.lifts = 1.5, False
+        time.sleep(0.5)
+        result = self.run_plan(action('get', Action.TYPE_PICK, pallet_id='box'))
+        self.assertEqual(result.status, Result.STATUS_FAILED)
+        self.assertIn('did not come up', result.message)
+
+    def test_misaligned_pallet_is_given_up(self):
+        """This robot cannot steer, so it backs off, retries and reports."""
+        self.world.x, self.world.box_side = 1.7, 0.2
+        time.sleep(0.5)
+        result = self.run_plan(action('get', Action.TYPE_PICK, pallet_id='box'))
+        self.assertEqual(result.status, Result.STATUS_FAILED, result.message)
+        self.assertIn('could not line up', result.message)
+        self.assertEqual(self.world.fork, 0.0)
+
+    def drop(self, answer):
+        """Lift the box, then ask to drop it with the operator answering as given."""
+        self.world.x = self.world.box - 1.06
+        self.world.fork = self.world.fork_target = 0.2
+        type(self).answer = answer
+        time.sleep(0.8)
+        return self.run_plan(action('drop', Action.TYPE_DROP_LOAD, pallet_id='box'))
+
+    def test_operator_can_approve_an_irreversible_action(self):
+        """The load is only set down after approval."""
+        result = self.drop(True)
+        self.assertEqual(result.status, Result.STATUS_SUCCEEDED, result.message)
+        self.assertAlmostEqual(self.world.fork, 0.0, delta=0.01)
+
+    def test_irreversible_action_without_approval_is_denied(self):
+        """Silence is a denial, and so is a denial."""
+        for answer, text in ((False, 'denied by the operator'), (None, 'no operator')):
+            result = self.drop(answer)
+            self.assertEqual(result.status, Result.STATUS_DENIED, result.message)
+            self.assertIn(text, result.message)
+            self.assertAlmostEqual(self.world.fork, 0.2, delta=0.01)
+
+    def test_limits_cannot_be_overridden(self):
+        """Not even with approval."""
+        type(self).answer = True
+        result = self.run_plan(
+            action('over', Action.TYPE_OVERRIDE_LIMIT, override_rule_id='E3'))
+        self.assertEqual(result.status, Result.STATUS_FAILED)
+        self.assertIn('cannot be overridden', result.message)
 
     def test_cancel_while_driving_stops_the_robot(self):
         """The result is only sent once the robot is really stationary."""
@@ -426,3 +529,9 @@ class TestSupervisor(unittest.TestCase):
         self.world.stop_driving = True
         self.until(lambda: not self.world.driving)
         self.world.stop_driving, self.world.obey_cancel = False, True
+        result = self.run_plan(action('r', Action.TYPE_RESUME_AFTER_FAULT))
+        self.assertEqual(result.status, Result.STATUS_DENIED, result.message)
+        type(self).answer = True
+        result = self.run_plan(action('r', Action.TYPE_RESUME_AFTER_FAULT),
+                               action('up', Action.TYPE_RAISE_FORK, fork_level='transit'))
+        self.assertEqual(result.status, Result.STATUS_SUCCEEDED, result.message)

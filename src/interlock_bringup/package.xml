@@ -19,6 +19,8 @@
   <exec_depend>interlock_description</exec_depend>
   <exec_depend>interlock_gazebo</exec_depend>
   <exec_depend>interlock_interfaces</exec_depend>
+  <exec_depend>interlock_operator</exec_depend>
+  <exec_depend>interlock_planner</exec_depend>
   <exec_depend>interlock_supervisor</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
@@ -41,7 +43,6 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>tf2_msgs</exec_depend>
-  <exec_depend>tf2_ros</exec_depend>
   <exec_depend>xacro</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>

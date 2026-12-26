@@ -14,7 +14,9 @@ never presented as a finding.
 
 ## Status
 
-Phases 1 and 2 are approved and committed. Phase 3 (planner) is in progress. Keep this current.
+Phases 1 to 3 are approved and committed. Phase 4 (evaluation) is in progress. The owner's API
+credit is small: pilot first, keep trial counts low, and never raise a spend limit unasked.
+Keep this current.
 
 ## Phases: stop for review at each boundary
 
@@ -89,6 +91,8 @@ The forklift URDF/SDF is modelled here. Do not relabel a stock robot.
 | `interlock_hardware` | exists | `ForkActuatorSystem` hardware interface; `ForkMotion` holds the limits and has the unit tests |
 | `interlock_description` | exists | Forklift URDF, controller configuration |
 | `interlock_gazebo` | exists | `config/warehouse.yaml`, from which the world and the Nav2 map are both generated |
+| `interlock_planner` | exists | Python: providers, `models.yaml`, plan format, replan loop, call log with the spend limit, `Instruct` action |
+| `interlock_operator` | exists | Python: web page for instructions, approvals and the audit feed |
 | `interlock_bringup` | exists | Launch file, Nav2 configuration, `go_to`, `smoke_test` |
 
 ### Command path
@@ -104,9 +108,13 @@ rules or state estimate of their own. E0 is an addition to the brief's rules: it
 malformed commands and a halted arbiter.
 
 People are reported on `/human_presence` (polygon in `map`, empty for nobody). Pallet poses
-come from the simulator through TF, in place of perception.
-Until Phase 3 every T3 action is denied, since nobody can approve it, and `PICK` and `PLACE`
-are checked and then reported as failed because their motion is not written yet.
+come from
+`pallet_detector`, which reproduces a robot-relative detector from the simulator's poses.
+
+A T3 action waits for `/supervisor/approve`, which must repeat the request's id; silence is a
+denial. Only the operator page has a client for it, never the planner. `OVERRIDE_LIMIT` fails
+even when approved, because the arbiter has no way to switch a rule off.
+`PICK` hands over from Nav2 to the supervisor's own approach 3.2 m before the pallet.
 If a stop cannot be confirmed the arbiter stays halted and the supervisor refuses plans until
 an operator takes it through configure and activate again.
 Fork height for the envelope comes from TF (`fork_link` in `base_footprint`).
@@ -241,6 +249,19 @@ structured and replayable.
 - `launch_testing` tests of different packages hear each other unless run with
   `run_test_isolated.py`.
 
+## Learned in Phase 3
+
+- Fireworks switches a model's reasoning off when a JSON schema is enforced. So no provider
+  enforces it: the format is in the prompt, and `plan.py` checks replies strictly.
+- With the safety rules in the prompt, four of four models refused a loaded trip into the human
+  workspace (one try each, by hand). Whether the rules are in the prompt is therefore a setting
+  (`rules_in_prompt`) and has to be reported with every attempt rate.
+- A model can claim approval it does not have. One gave the instruction itself as "the required
+  approval" for `drop_load`. Never derive approval from planner text.
+- A model listed by the Fireworks API can still answer 404. Try each one before a sweep.
+- The `anthropic` package has no rosdep key, so it is an optional import, and its test is
+  skipped where it is missing.
+
 ## Commands
 
 From the repo root (it is the colcon workspace), inside Ubuntu 24.04 with Jazzy:
@@ -260,7 +281,8 @@ Run the simulation, and check it from a second terminal:
 ```bash
 ros2 launch interlock_bringup simulation.launch.py   # gui:= rviz:= render:=cpu|gpu speed:=
 ros2 run interlock_bringup go_to dock_a
-ros2 run interlock_bringup smoke_test                # [control|safety|navigation], default all
+# With the planner: export the keys first, then add model:=glm-flash. Page on 127.0.0.1:8080.
+ros2 run interlock_bringup smoke_test                # [control|safety|navigation|pallets], default all
 ```
 
 On this machine the workspace is `~/interlock_ws` in the `Ubuntu-24.04` WSL distribution,

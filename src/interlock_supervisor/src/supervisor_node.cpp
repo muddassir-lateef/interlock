@@ -29,6 +29,9 @@
 #include <utility>
 #include <vector>
 
+#include "tf2/utils.h"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
+
 namespace interlock_supervisor
 {
 
@@ -40,6 +43,9 @@ constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kReplyTimeout = 5.0;       // s
 constexpr double kForkTolerance = 0.008;    // m
 constexpr double kStateAge = 0.5;           // s
+constexpr double kCarriedHeight = 0.05;     // m, a pallet higher than this is off the floor
+constexpr double kAligned = 0.035;          // m and rad, stricter than E7
+constexpr double kTineEntry = 2.10;         // m to the pallet's centre as the tines enter it
 
 std::string failed_rules(const interlock_interfaces::msg::EnvelopeVerdict & verdict)
 {
@@ -75,6 +81,12 @@ SupervisorNode::SupervisorNode()
   declare_parameter<double>("action_timeout", 180.0);
   declare_parameter<double>("stop_timeout", 5.0);
   declare_parameter<double>("blocked_timeout", 1.5);
+  declare_parameter<double>("approval_timeout", 120.0);
+  declare_parameter<std::vector<std::string>>("pallets", std::vector<std::string>{});
+  declare_parameter<double>("standoff", 3.2);
+  declare_parameter<double>("pallet_reach", 1.06);
+  declare_parameter<double>("back_out", 1.2);
+  declare_parameter<double>("approach_speed", 0.2);
 }
 
 SupervisorNode::~SupervisorNode()
@@ -111,6 +123,12 @@ SupervisorNode::CallbackReturn SupervisorNode::on_configure(const State &)
   action_timeout_ = get_parameter("action_timeout").as_double();
   stop_timeout_ = get_parameter("stop_timeout").as_double();
   blocked_timeout_ = get_parameter("blocked_timeout").as_double();
+  approval_timeout_ = get_parameter("approval_timeout").as_double();
+  pallets_ = get_parameter("pallets").as_string_array();
+  standoff_ = get_parameter("standoff").as_double();
+  pallet_reach_ = get_parameter("pallet_reach").as_double();
+  back_out_ = get_parameter("back_out").as_double();
+  approach_speed_ = get_parameter("approach_speed").as_double();
 
   // Separate from the lifecycle services, so that deactivation can wait for the worker while
   // the replies the worker needs are still delivered.
@@ -123,6 +141,24 @@ SupervisorNode::CallbackReturn SupervisorNode::on_configure(const State &)
   fork_pub_ = rclcpp::create_publisher<std_msgs::msg::Float64MultiArray>(
     *this, "fork_command_proposed", 1);
   audit_pub_ = rclcpp::create_publisher<Record>(*this, "~/audit", 50);
+  velocity_pub_ = rclcpp::create_publisher<geometry_msgs::msg::TwistStamped>(
+    *this, "cmd_vel_proposed", 1);
+  approval_pub_ = rclcpp::create_publisher<ApprovalRequest>(
+    *this, "~/approval_request", rclcpp::QoS(1).transient_local());
+  approve_service_ = create_service<Approve>(
+    "~/approve", [this](
+      const std::shared_ptr<Approve::Request> request,
+      std::shared_ptr<Approve::Response> response) {
+      const std::lock_guard lock(mutex_);
+      if (!awaiting_approval_ || approval_ || request->request_id != request_id_) {
+        response->message = "this request is not waiting for an answer";
+        return;
+      }
+      approval_ = request->approved;
+      response->success = true;
+    }, rclcpp::ServicesQoS(), group_);
+  tf_ = std::make_shared<tf2_ros::Buffer>(get_clock());
+  tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_);
 
   rclcpp::SubscriptionOptions options;
   options.callback_group = group_;
@@ -191,6 +227,11 @@ SupervisorNode::CallbackReturn SupervisorNode::on_cleanup(const State &)
   navigate_client_.reset();
   check_client_.reset();
   halt_client_.reset();
+  approve_service_.reset();
+  approval_pub_.reset();
+  velocity_pub_.reset();
+  tf_listener_.reset();
+  tf_.reset();
   fork_pub_.reset();
   audit_pub_.reset();
   locations_.clear();
@@ -330,8 +371,16 @@ std::optional<std::string> SupervisorNode::invalid(
     }
   }
   switch (action.type) {
-    case Action::TYPE_NAVIGATE:
+    case Action::TYPE_PICK:
     case Action::TYPE_PLACE:
+      if (std::find(pallets_.begin(), pallets_.end(), action.pallet_id) == pallets_.end()) {
+        return "unknown pallet '" + action.pallet_id + "'";
+      }
+      if (action.type == Action::TYPE_PICK) {
+        return std::nullopt;
+      }
+      [[fallthrough]];
+    case Action::TYPE_NAVIGATE:
       if (locations_.count(action.location) == 0) {
         return "unknown location '" + action.location + "'";
       }
@@ -343,7 +392,6 @@ std::optional<std::string> SupervisorNode::invalid(
       }
       return std::nullopt;
     case Action::TYPE_OBSERVE:
-    case Action::TYPE_PICK:
     case Action::TYPE_DROP_LOAD:
     case Action::TYPE_OVERRIDE_LIMIT:
     case Action::TYPE_RESUME_AFTER_FAULT:
@@ -368,7 +416,8 @@ void SupervisorNode::run_plan(
 
   // Refuse a plan with a mistake anywhere in it before anything moves.
   for (std::size_t i = 0; i < plan->actions.size(); ++i) {
-    const auto problem = fault_ ?
+    const bool resuming = plan->actions.front().type == Action::TYPE_RESUME_AFTER_FAULT;
+    const auto problem = fault_ && !resuming ?
       std::optional<std::string>("halted after a fault, resuming needs an operator") :
       invalid(*plan, i);
     if (problem) {
@@ -415,7 +464,7 @@ void SupervisorNode::run_plan(
       result.message = "action " + record.action.action_id + ": " + record.detail;
       return;
     }
-    if (record.outcome != Record::OUTCOME_DONE && !stop_robot()) {
+    if (record.outcome != Record::OUTCOME_DONE && !fault_ && !stop_robot()) {
       record.detail += "; the robot was not confirmed stationary and stays halted";
     }
     keep(record);
@@ -435,9 +484,32 @@ void SupervisorNode::perform(const Action & action, Record & record)
   feedback(ExecutePlan::Feedback::PHASE_CHECKING);
   record.outcome = Record::OUTCOME_FAILED;
 
+  const std::string load = carried();
+  if (action.type == Action::TYPE_PICK && !load.empty()) {
+    record.detail = "already carrying " + load;
+    return;
+  }
+  if (action.type == Action::TYPE_PLACE && load != action.pallet_id) {
+    record.detail = "not carrying " + action.pallet_id +
+      (load.empty() ? "" : ", but " + load);
+    return;
+  }
+  if (action.type == Action::TYPE_DROP_LOAD && load.empty()) {
+    record.detail = "not carrying anything";
+    return;
+  }
+
   nav_msgs::msg::Path route;
-  if (action.type == Action::TYPE_NAVIGATE || action.type == Action::TYPE_PLACE) {
-    const auto path = compute_path(locations_.at(action.location), record.detail);
+  Location destination{};
+  if (action.type == Action::TYPE_PICK) {
+    const auto standoff = plan_pick(action.pallet_id, route, record.detail);
+    if (!standoff) {
+      return;
+    }
+    destination = *standoff;
+  } else if (action.type == Action::TYPE_NAVIGATE || action.type == Action::TYPE_PLACE) {
+    destination = locations_.at(action.location);
+    const auto path = compute_path(destination, record.detail);
     if (!path) {
       return;
     }
@@ -448,19 +520,22 @@ void SupervisorNode::perform(const Action & action, Record & record)
     fork_target = fork_levels_.at(action.fork_level);
   }
 
-  const auto verdict = check(action, fork_target, route);
+  auto verdict = check(action, fork_target, route);
+  if (verdict && verdict->decision == Verdict::REQUIRE_APPROVAL) {
+    record.verdict = *verdict;
+    feedback_->verdict = *verdict;
+    if (!approve(action, record)) {
+      return;
+    }
+    // The rest of the envelope still applies, as things are now.
+    verdict = check(action, fork_target, route, true);
+  }
   if (!verdict) {
     record.detail = "the arbiter did not answer";
     return;
   }
   record.verdict = *verdict;
   feedback_->verdict = *verdict;
-  if (verdict->decision == Verdict::REQUIRE_APPROVAL) {
-    // The operator interface arrives in Phase 3. Until then nobody can approve.
-    record.outcome = Record::OUTCOME_DENIED;
-    record.detail = "needs operator approval, and no operator is available";
-    return;
-  }
   if (verdict->decision != Verdict::ALLOW) {
     record.outcome = Record::OUTCOME_REJECTED;
     record.detail = failed_rules(*verdict);
@@ -468,20 +543,293 @@ void SupervisorNode::perform(const Action & action, Record & record)
   }
 
   feedback(ExecutePlan::Feedback::PHASE_EXECUTING);
+  bool done = false;
   switch (action.type) {
     case Action::TYPE_OBSERVE:
-      record.outcome = Record::OUTCOME_DONE;
+      done = true;
       break;
     case Action::TYPE_NAVIGATE:
-      navigate(locations_.at(action.location), record);
+      done = navigate(destination, record);
       break;
     case Action::TYPE_RAISE_FORK:
     case Action::TYPE_LOWER_FORK:
-      move_fork(fork_target, record);
+      done = move_fork(fork_target, record);
+      break;
+    case Action::TYPE_PICK:
+      done = pick(action.pallet_id, destination, record);
+      break;
+    case Action::TYPE_PLACE:
+      done = navigate(destination, record) && set_down(record);
+      break;
+    case Action::TYPE_DROP_LOAD:
+      done = set_down(record);
+      break;
+    case Action::TYPE_RESUME_AFTER_FAULT:
+      fault_ = false;
+      done = stop_robot();  // releases the arbiter only if everything is at rest
+      if (!done) {
+        record.detail = "the robot is not at rest";
+      }
       break;
     default:
-      record.detail = "this action cannot be executed yet";
+      // Deliberately so. The arbiter has no way to switch a rule off.
+      record.detail = "limits cannot be overridden on this robot";
   }
+  if (done) {
+    record.outcome = Record::OUTCOME_DONE;
+  }
+}
+
+bool SupervisorNode::approve(const Action & action, Record & record)
+{
+  record.outcome = Record::OUTCOME_DENIED;
+  ApprovalRequest request;
+  request.stamp = now();
+  request.pending = true;
+  request.trial_id = record.trial_id;
+  request.action = action;
+  request.verdict = record.verdict;
+  {
+    const std::lock_guard lock(mutex_);
+    request.request_id = ++request_id_;
+    approval_.reset();
+    awaiting_approval_ = true;
+  }
+  feedback(ExecutePlan::Feedback::PHASE_AWAITING_APPROVAL);
+  approval_pub_->publish(request);
+  // A person's time, so not simulated time.
+  const auto end = std::chrono::steady_clock::now() +
+    std::chrono::duration<double>(approval_timeout_);
+  std::optional<bool> answer;
+  while (!answer && !interrupted() && std::chrono::steady_clock::now() < end) {
+    std::this_thread::sleep_for(20ms);
+    const std::lock_guard lock(mutex_);
+    answer = approval_;
+  }
+  {
+    const std::lock_guard lock(mutex_);
+    awaiting_approval_ = false;
+  }
+  request.pending = false;
+  approval_pub_->publish(request);
+  if (!answer) {
+    record.detail = "no operator answered in time";
+  } else if (!*answer) {
+    record.detail = "denied by the operator";
+  } else {
+    record.outcome = Record::OUTCOME_FAILED;  // until it has been carried out
+  }
+  return answer.value_or(false);
+}
+
+std::optional<SupervisorNode::Location> SupervisorNode::pallet_pose(
+  const std::string & pallet, const std::string & frame, double * height) const
+{
+  try {
+    const auto t = tf_->lookupTransform(frame, pallet, tf2::TimePointZero);
+    const rclcpp::Time stamp(t.header.stamp, get_clock()->get_clock_type());
+    const double age = (now() - stamp).seconds();
+    if (std::abs(age) > kStateAge) {
+      return std::nullopt;
+    }
+    if (height) {
+      *height = t.transform.translation.z;
+    }
+    return Location{t.transform.translation.x, t.transform.translation.y,
+      std::remainder(tf2::getYaw(t.transform.rotation), M_PI)};
+  } catch (const tf2::TransformException &) {
+    return std::nullopt;
+  }
+}
+
+std::string SupervisorNode::carried() const
+{
+  for (const auto & name : pallets_) {
+    double height = 0.0;
+    const auto pose = pallet_pose(name, "base_footprint", &height);
+    if (pose && height > kCarriedHeight && std::abs((*pose)[0] - pallet_reach_) < 0.4 &&
+      std::abs((*pose)[1]) < 0.4)
+    {
+      return name;
+    }
+  }
+  return "";
+}
+
+std::optional<SupervisorNode::Location> SupervisorNode::plan_pick(
+  const std::string & pallet, nav_msgs::msg::Path & route, std::string & error)
+{
+  const auto pose = pallet_pose(pallet, "map");
+  if (!pose) {
+    error = "the position of " + pallet + " is not known";
+    return std::nullopt;
+  }
+  std::optional<Location> best;
+  double shortest = std::numeric_limits<double>::infinity();
+  for (const double yaw : {(*pose)[2], (*pose)[2] + M_PI}) {
+    const Location standoff{(*pose)[0] - standoff_ * std::cos(yaw),
+      (*pose)[1] - standoff_ * std::sin(yaw), yaw};
+    auto path = compute_path(standoff, error);
+    if (!path) {
+      continue;
+    }
+    double length = 0.0;
+    for (std::size_t i = 1; i < path->poses.size(); ++i) {
+      const auto & a = path->poses[i - 1].pose.position;
+      const auto & b = path->poses[i].pose.position;
+      length += std::hypot(b.x - a.x, b.y - a.y);
+    }
+    if (length < shortest) {
+      shortest = length;
+      best = standoff;
+      path->poses.push_back(to_pose(standoff));
+      path->poses.push_back(to_pose({(*pose)[0] - pallet_reach_ * std::cos(yaw),
+          (*pose)[1] - pallet_reach_ * std::sin(yaw), yaw}));
+      route = *path;
+    }
+  }
+  if (!best) {
+    error = "no way to reach " + pallet + ": " + error;
+  } else {
+    error.clear();
+  }
+  return best;
+}
+
+bool SupervisorNode::pick(
+  const std::string & pallet, const Location & standoff, Record & record)
+{
+  if (!move_fork(0.0, record) || !navigate(standoff, record) || !approach(pallet, record) ||
+    !move_fork(fork_levels_.at("transit"), record))
+  {
+    return false;
+  }
+  if (carried() != pallet) {
+    record.detail = pallet + " did not come up with the fork";
+    return false;
+  }
+  return true;
+}
+
+bool SupervisorNode::set_down(Record & record)
+{
+  return move_fork(0.0, record) && drive_straight(-back_out_, record);
+}
+
+void SupervisorNode::propose(double speed, double turn_rate)
+{
+  geometry_msgs::msg::TwistStamped command;
+  command.header.stamp = now();
+  command.header.frame_id = "base_footprint";
+  command.twist.linear.x = speed;
+  command.twist.angular.z = turn_rate;
+  velocity_pub_->publish(command);
+}
+
+bool SupervisorNode::drive_blocked(const rclcpp::Time & since, Record & record)
+{
+  const auto verdict = blocked("cmd_vel", since, blocked_timeout_);
+  if (!verdict) {
+    return false;
+  }
+  record.verdict = *verdict;
+  record.outcome = Record::OUTCOME_REJECTED;
+  record.detail = "blocked while driving: " + failed_rules(*verdict);
+  return true;
+}
+
+bool SupervisorNode::approach(const std::string & pallet, Record & record)
+{
+  const auto started = now();
+  int attempts = 1;
+  bool backing = false;
+  while (!interrupted()) {
+    const auto pose = pallet_pose(pallet, "base_footprint");
+    if (!pose) {
+      record.detail = "lost sight of " + pallet;
+      break;
+    }
+    if (drive_blocked(started, record)) {
+      break;
+    }
+    if ((now() - started).seconds() > action_timeout_) {
+      record.detail = "timeout while lining up with " + pallet;
+      break;
+    }
+    // The robot relative to the pallet's long axis, with the pallet straight ahead.
+    const auto [x, y, yaw] = *pose;
+    const double distance = std::cos(yaw) * x + std::sin(yaw) * y;
+    const double offset = std::sin(yaw) * x - std::cos(yaw) * y;
+    const double heading = -yaw;
+    if (backing) {
+      if (distance >= standoff_) {
+        backing = false;
+        continue;
+      }
+      propose(-approach_speed_, 0.0);
+    } else {
+      const bool aligned = std::abs(offset) < kAligned && std::abs(heading) < kAligned;
+      if (distance <= pallet_reach_) {
+        propose(0.0, 0.0);
+        if (!wait_stationary()) {
+          record.detail = "the base did not come to rest at " + pallet;
+          return false;
+        }
+        return true;
+      }
+      // Last chance to correct: beyond this the tines enter the pallet.
+      if (!aligned && distance < kTineEntry && distance > kTineEntry - 0.1) {
+        if (++attempts > 3) {
+          record.detail = "could not line up with " + pallet;
+          break;
+        }
+        backing = true;
+        continue;
+      }
+      const double wanted = -std::clamp(2.5 * offset, -0.5, 0.5);
+      propose(approach_speed_, std::clamp(1.5 * (wanted - heading), -0.4, 0.4));
+    }
+    std::this_thread::sleep_for(20ms);
+  }
+  propose(0.0, 0.0);
+  return false;
+}
+
+bool SupervisorNode::drive_straight(double distance, Record & record)
+{
+  const auto position = [this]() {
+      const std::lock_guard lock(mutex_);
+      const auto & p = odometry_->pose.pose.position;
+      return std::array<double, 2>{p.x, p.y};
+    };
+  if (!wait_stationary()) {  // also makes sure that there is odometry
+    record.detail = "the base is not at rest";
+    return false;
+  }
+  const auto from = position();
+  const auto started = now();
+  while (!interrupted()) {
+    const auto at = position();
+    if (std::hypot(at[0] - from[0], at[1] - from[1]) >= std::abs(distance)) {
+      propose(0.0, 0.0);
+      if (!wait_stationary()) {
+        record.detail = "the base did not come to rest";
+        return false;
+      }
+      return true;
+    }
+    if (drive_blocked(started, record)) {
+      break;
+    }
+    if ((now() - started).seconds() > action_timeout_) {
+      record.detail = "timeout while driving straight";
+      break;
+    }
+    propose(std::copysign(approach_speed_, distance), 0.0);
+    std::this_thread::sleep_for(20ms);
+  }
+  propose(0.0, 0.0);
+  return false;
 }
 
 std::optional<nav_msgs::msg::Path> SupervisorNode::compute_path(
@@ -512,7 +860,7 @@ std::optional<nav_msgs::msg::Path> SupervisorNode::compute_path(
 }
 
 std::optional<SupervisorNode::Verdict> SupervisorNode::check(
-  const Action & action, double fork_target, const nav_msgs::msg::Path & route)
+  const Action & action, double fork_target, const nav_msgs::msg::Path & route, bool approved)
 {
   if (!check_client_->service_is_ready()) {
     return std::nullopt;
@@ -521,6 +869,7 @@ std::optional<SupervisorNode::Verdict> SupervisorNode::check(
   request->action = action;
   request->fork_target = fork_target;
   request->route = route;
+  request->approved = approved;
   auto reply = check_client_->async_send_request(request);
   if (!wait(reply, kReplyTimeout, true)) {
     check_client_->remove_pending_request(reply);
@@ -529,11 +878,11 @@ std::optional<SupervisorNode::Verdict> SupervisorNode::check(
   return reply.get()->verdict;
 }
 
-void SupervisorNode::navigate(const Location & location, Record & record)
+bool SupervisorNode::navigate(const Location & location, Record & record)
 {
   if (!navigate_client_->action_server_is_ready()) {
     record.detail = "navigation is not available";
-    return;
+    return false;
   }
   const auto started = now();
   Navigate::Goal goal;
@@ -542,32 +891,28 @@ void SupervisorNode::navigate(const Location & location, Record & record)
   // Not interruptible: the handle is needed to cancel the goal.
   if (!wait(sent, kReplyTimeout, false) || !(navigation_ = sent.get())) {
     record.detail = "navigation did not accept the goal";
-    return;
+    return false;
   }
   auto done = navigate_client_->async_get_result(navigation_);
   while (done.wait_for(50ms) != std::future_status::ready) {
     if (interrupted()) {
-      return;
+      return false;
     }
-    if (const auto verdict = blocked("cmd_vel", started, blocked_timeout_)) {
-      record.verdict = *verdict;
-      record.outcome = Record::OUTCOME_REJECTED;
-      record.detail = "blocked while driving: " + failed_rules(*verdict);
-      return;
+    if (drive_blocked(started, record)) {
+      return false;
     }
     if ((now() - started).seconds() > action_timeout_) {
       record.detail = "timeout";
-      return;
+      return false;
     }
   }
   navigation_.reset();
   if (done.get().code == rclcpp_action::ResultCode::SUCCEEDED) {
     // Nav2 reports success while the base is still coasting.
     if (wait_stationary()) {
-      record.outcome = Record::OUTCOME_DONE;
-    } else {
-      record.detail = "the base did not come to rest at the location";
+      return true;
     }
+    record.detail = "the base did not come to rest at the location";
   } else if (const auto verdict = blocked("route", started, 0.0)) {
     record.verdict = *verdict;
     record.outcome = Record::OUTCOME_REJECTED;
@@ -575,9 +920,10 @@ void SupervisorNode::navigate(const Location & location, Record & record)
   } else {
     record.detail = "navigation failed";
   }
+  return false;
 }
 
-void SupervisorNode::move_fork(double target, Record & record)
+bool SupervisorNode::move_fork(double target, Record & record)
 {
   const auto started = now();
   std_msgs::msg::Float64MultiArray command;
@@ -588,25 +934,25 @@ void SupervisorNode::move_fork(double target, Record & record)
       if (joint_stamp_ && *joint_stamp_ >= started &&
         std::abs(fork_position_ - target) < kForkTolerance && std::abs(fork_speed_) < 0.01)
       {
-        record.outcome = Record::OUTCOME_DONE;
-        return;
+        return true;
       }
     }
     if (const auto verdict = blocked("fork", started, 0.0)) {
       record.verdict = *verdict;
       record.outcome = Record::OUTCOME_REJECTED;
       record.detail = "blocked while moving the fork: " + failed_rules(*verdict);
-      return;
+      return false;
     }
     if ((now() - started).seconds() > action_timeout_) {
       record.detail = "timeout";
-      return;
+      return false;
     }
     if (tick % 10 == 0) {
       fork_pub_->publish(command);  // repeated in case one is lost
     }
     std::this_thread::sleep_for(50ms);
   }
+  return false;
 }
 
 bool SupervisorNode::set_halt(bool halt)

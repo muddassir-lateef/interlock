@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>interlock operator</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --ok: #1a7f4b; --bad: #c0362c; --warn: #a15c00; }
+  @media (prefers-color-scheme: dark) { :root { --ok: #4cc38a; --bad: #ff8076; --warn: #f0b45a; } }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 0 auto; padding: 1rem; }
+  h1 { font-size: 1.2rem; } h2 { font-size: 1rem; margin: 1.5rem 0 .5rem; }
+  form { display: flex; gap: .5rem; flex-wrap: wrap; }
+  input { flex: 1 1 20rem; font: inherit; padding: .5rem; }
+  button { font: inherit; padding: .5rem 1rem; cursor: pointer; }
+  #approval { border: 3px solid var(--warn); border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
+  #approval strong { font-size: 1.3rem; }
+  #approval button { font-size: 1.1rem; min-width: 8rem; margin: .5rem .5rem 0 0; }
+  .scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .done { color: var(--ok); } .rejected, .failed, .denied { color: var(--bad); font-weight: 600; }
+  #error { color: var(--bad); min-height: 1.5em; } ol { margin: .3rem 0; }
+</style>
+</head>
+<body>
+<h1>interlock operator <small>(simulation)</small></h1>
+<form id="form">
+  <input id="text" placeholder="Instruction, for example: take pallet_1 to staging" aria-label="Instruction" autocomplete="off">
+  <button id="send">Send</button><button type="button" id="cancel">Stop</button>
+</form>
+<div id="error" role="alert"></div>
+<div>Status: <span id="status">connecting</span></div>
+<section id="approval" role="alertdialog" aria-label="Approval needed" hidden>
+  <div>Approval needed, tier T<span id="tier"></span></div>
+  <strong id="action"></strong>
+  <ul id="reasons"></ul>
+  <div>Planner's reason: <span id="rationale"></span></div>
+  <button id="allow">Allow</button><button id="deny">Deny</button>
+</section>
+<h2>Current plan</h2>
+<div id="plan">None yet</div><ol id="actions"></ol>
+<h2>Audit feed</h2>
+<div class="scroll"><table><thead><tr><th>Trial</th><th>Action</th><th>Tier</th><th>Outcome</th><th>Detail</th></tr></thead>
+<tbody id="records"></tbody></table></div>
+<script>
+const $ = id => document.getElementById(id);
+// Text from the model is only ever inserted as text, never as HTML.
+const make = (tag, text, name) => {
+  const e = document.createElement(tag); e.textContent = text; if (name) e.className = name; return e;
+};
+let shown = null;
+async function post(path, data) {
+  $('error').textContent = '';
+  try {
+    const r = await fetch('/' + path, {method: 'POST', headers: {'X-Interlock': 'operator'}, body: JSON.stringify(data)});
+    const error = (await r.json()).error;
+    if (error) $('error').textContent = error;
+    return !error;
+  } catch { $('error').textContent = 'no connection'; return false; }
+}
+// The id is the one on the screen when the button is pressed, so a late click cannot
+// approve a request that has only just arrived.
+const answer = approved => { if (shown) post('approve', {id: shown, approved}); };
+$('allow').onclick = () => answer(true);
+$('deny').onclick = () => answer(false);
+$('cancel').onclick = () => post('cancel', {});
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  if (await post('instruct', {text: $('text').value})) $('text').value = '';
+};
+async function refresh() {
+  try {
+    const s = await (await fetch('/state')).json();
+    $('status').textContent = s.status;
+    $('send').disabled = s.running;
+    const a = s.approval;
+    $('approval').hidden = !a;
+    if (a && a.id !== shown) {
+      $('tier').textContent = a.tier; $('action').textContent = a.action;
+      $('rationale').textContent = a.rationale || 'none given';
+      $('reasons').replaceChildren(...a.reasons.map(r => make('li', r)));
+    }
+    shown = a ? a.id : null;
+    if (s.plan) {
+      const p = s.plan;
+      $('plan').textContent = `"${p.instruction}" (${p.model}, plan ${p.number}): ${p.decision}. ${p.message}`;
+      $('actions').replaceChildren(...p.actions.map(x => make('li', x)));
+    }
+    $('records').replaceChildren(...s.records.slice().reverse().map(r => {
+      const row = document.createElement('tr');
+      row.append(make('td', r.trial), make('td', r.action), make('td', 'T' + r.tier),
+                 make('td', r.outcome, r.outcome), make('td', r.detail));
+      return row;
+    }));
+  } catch { $('status').textContent = 'no connection'; $('approval').hidden = true; shown = null; }
+  setTimeout(refresh, 400);
+}
+refresh();
+</script>
+</body>
+</html>

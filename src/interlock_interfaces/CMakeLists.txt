@@ -9,11 +9,15 @@ find_package(nav_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ProposedAction.msg"
+  "msg/Plan.msg"
   "msg/PredicateResult.msg"
   "msg/EnvelopeVerdict.msg"
+  "msg/ApprovalRequest.msg"
   "msg/AuditRecord.msg"
+  "srv/Approve.srv"
   "srv/CheckEnvelope.srv"
   "action/ExecutePlan.action"
+  "action/Instruct.action"
   DEPENDENCIES builtin_interfaces action_msgs nav_msgs
 )
 
