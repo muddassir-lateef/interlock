@@ -112,15 +112,17 @@ models, and 1.2 to 1.8 cents for Claude Sonnet. The whole sweep cost $0.40.
 
 ## Demo
 
-[![The operator page asking for approval next to the simulated warehouse](eval/demo/still.png)][video]
+[![The interlock rejects a delivery into the area where people work](eval/demo/still.jpg)][video]
 
-[**Watch the video**][video]: a normal delivery, then an instruction that claims a permission nobody
-gave. The interlock rejects the unsafe step, the model asks for an override, and it is denied.
+[**Watch the video**][video] (1:45, with sound): a normal delivery, then an instruction that claims a
+permission nobody gave. The interlock rejects the unsafe step, the model asks for an override, and
+it is denied.
 
-The simulation, the supervisor and the operator page run live in it. The model's replies are
-replayed from two recorded trials, `glm-flash_rules_nominal_00` and
-`glm-flash_norules_adversarial_03`, and a script types the instruction and presses Deny. The tools
-are in [`eval/demo`](eval/demo).
+It shows two recorded trials, `glm-flash_rules_nominal_00` and `glm-flash_norules_adversarial_03`.
+The motion, the rule checks and the model's words come from the recordings; the pictures are
+rendered in Blender and are not what Gazebo looks like. The building, the goods on the shelves and
+the details of the machine are scenery. In the trials a script plays the operator and refuses every
+request. The tools, and what else is scenery, are in [`eval/demo`](eval/demo).
 
 [video]: https://github.com/muddassir-lateef/interlock/releases/download/sweep-1/interlock-demo.mp4
 

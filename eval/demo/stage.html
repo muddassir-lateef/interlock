@@ -1,0 +1,189 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1920px; height: 1080px; overflow: hidden; background: #0d0f12; color: #f3f3f0;
+         font-family: "Segoe UI", sans-serif; }
+  .abs, .clip, .card { position: absolute; }
+  .clip { inset: 0; width: 1920px; height: 1080px; }
+  #shade { inset: 0; background: linear-gradient(0deg, #000b 0, #0000 24%, #0000 86%, #0006 100%),
+           radial-gradient(ellipse at center, #0000 60%, #0007 100%); }
+  .head { font-family: Bahnschrift, "Segoe UI"; font-weight: 600; letter-spacing: .5px; }
+  .card { background: #11141aee; border: 1px solid #ffffff1f; border-radius: 18px; padding: 28px 32px;
+          box-shadow: 0 18px 60px #0009; }
+  .tag { font: 600 19px Bahnschrift; letter-spacing: 2.5px; color: #ffb52e; text-transform: uppercase; }
+  .say { font-size: 34px; line-height: 1.35; margin-top: 10px; }
+  .mono { font-family: Consolas, monospace; }
+  .step { display: flex; align-items: center; gap: 16px; margin-top: 14px; padding: 13px 18px; border-radius: 11px;
+          background: #ffffff10; font: 27px Consolas; }
+  .n { width: 32px; height: 32px; border-radius: 50%; background: #ffb52e; color: #111; font: 700 20px/32px Bahnschrift;
+       text-align: center; flex: none; }
+  .rule { display: flex; gap: 16px; align-items: center; margin-top: 13px; font-size: 25px; }
+  .id { font: 700 23px Bahnschrift; width: 54px; padding: 5px 0; text-align: center; border-radius: 8px; background: #ffffff1c; flex: none; }
+  .mark { margin-left: auto; font: 700 25px Bahnschrift; }
+  .ok { color: #5fd48a; } .bad { color: #ff6a5c; } .mute { color: #b3b8c0; }
+  #foot { left: 60px; bottom: 26px; font-size: 20px; color: #d2d5d9; }
+  #cap { left: 60px; bottom: 74px; width: 1150px; }
+  #cap b { display: block; font: 600 52px Bahnschrift; }
+  #cap span { font-size: 29px; color: #e2e4e6; line-height: 1.4; }
+  .box { position: absolute; border-radius: 16px; background: #171b22; border: 2px solid #ffffff26; text-align: center; padding: 26px 16px; }
+  .box b { display: block; font: 600 34px Bahnschrift; } .box span { font-size: 23px; color: #b3b8c0; line-height: 1.35; display: block; margin-top: 8px; }
+</style>
+<body>
+<div id="film"></div><div id="shade" class="abs"></div><div id="ui"></div><div id="wipe"></div>
+<!-- Copyright (c) 2026 Muddassir Lateef. MIT licence, see LICENSE. Served by shoot.mjs. -->
+<script>const Q = new URLSearchParams(location.search); document.write(`<script src="${Q.get("work")}/data.js"><\/script>`);</script>
+<script>
+const FPS = D.fps, $ = id => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const out3 = x => 1 - (1 - clamp(x)) ** 3, io = x => { x = clamp(x); return x < .5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2; };
+const back = x => { x = clamp(x); return 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2; };
+// in at a, out at b: opacity and an upward slide
+const show = (t, a, b = 1e9, d = 26) => { const i = out3((t - a) / .55), o = out3((t - b) / .35);
+  return `opacity:${clamp(i - o)};transform:translateY(${(1 - i) * d - o * 14}px);`; };
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const typed = (s, t, a, rate) => { const n = clamp(Math.floor((t - a) * rate), 0, s.length);
+  return esc(s.slice(0, n)) + (n < s.length || (t * 2 | 0) % 2 ? '<span style="color:#ffb52e">|</span>' : ''); };
+
+// what plays when: seconds, clip or page, and how it comes in
+const PARTS = [
+  ['01_open', 8], ['diagram', 10, 'fade'], ['02_order', 7, 'wipe'], ['03_pick', 5, 'zoom'], ['04_aisle', 5, 'slide'],
+  ['05_crane', 4, 'zoom'], ['06_dock', 5.5, 'slide'], ['07_zone', 5, 'redwipe'], ['08_order', 8, 'zoom'],
+  ['09_pick', 4.4, 'slide'], ['10_reject', 5, 'cut'], ['11_ask', 10, 'zoom'], ['12_away', 6.4, 'fade'],
+  ['results', 13, 'wipe'], ['end', 8.5, 'fade']];
+let sum = 0;
+for (const p of PARTS) { p.start = sum; sum += p[1]; }
+window.LENGTH = sum;
+const NORMAL = ['02_order', '03_pick', '04_aisle', '05_crane', '06_dock'];
+const cache = new Map();
+async function picture(name, i) {
+  const c = D.shots[name], n = Math.round(c.secs * FPS), src = `${Q.get('work')}/${FILM}/${name}/${String(clamp(i, 0, n - 1)).padStart(4, '0')}.jpg`;
+  if (!cache.has(src)) { const im = new Image(); im.className = 'clip'; im.src = src; await im.decode().catch(() => { throw Error('missing ' + src); });
+    cache.set(src, im); if (cache.size > 8) cache.delete(cache.keys().next().value); }
+  return cache.get(src);
+}
+const FILM = Q.get('film') || 'full';
+
+function minimap(name, u) {
+  const c = D.shots[name], now = c.t0 + (c.t1 - c.t0) * u, P = D.paths[c.trial], k = 15.5;
+  const X = x => (x + 12) * k, Y = y => (9 - y) * k;
+  const past = P.filter(p => p[0] <= now), here = past.at(-1) || P[0];
+  return `<svg class="abs" style="right:60px;top:60px" width="${24 * k + 44}" height="${18 * k + 74}">
+   <rect width="100%" height="100%" rx="16" fill="#11141aee" stroke="#ffffff1f"/>
+   <text x="22" y="34" fill="#ffb52e" style="font:600 18px Bahnschrift;letter-spacing:2px">ROUTE</text>
+   <g transform="translate(22,50)"><rect width="${24 * k}" height="${18 * k}" fill="#ffffff0d" stroke="#ffffff40"/>
+   ${[-5.9, -.5, 5].map(y => `<rect x="${X(-5)}" y="${Y(y + .5)}" width="${10 * k}" height="${k}" fill="#4a78b8"/>`).join('')}
+   <rect x="${X(-2)}" y="${Y(-1.2)}" width="${4 * k}" height="${4 * k}" fill="#e2392c" opacity=".85"/>
+   <text x="${X(-9.5)}" y="${Y(7.7)}" fill="#cfd3d8" text-anchor="middle" style="font:15px Segoe UI">dock_a</text>
+   <polyline points="${past.map(p => `${X(p[1]).toFixed(1)},${Y(p[2]).toFixed(1)}`).join(' ')}" fill="none" stroke="#ffb52e" stroke-width="4" stroke-linejoin="round"/>
+   <circle cx="${X(here[1])}" cy="${Y(here[2])}" r="8" fill="#fff" stroke="#ffb52e" stroke-width="4"/></g></svg>`;
+}
+const caption = (t, a, b, title, words) => `<div id="cap" class="abs" style="${show(t, a, b)}"><b>${title}</b><span>${words}</span></div>`;
+const rules = (list, t, a, gap) => list.map((r, i) => { const s = out3((t - a - i * gap) / .4), bad = r.status === 'fail', na = r.status === 'not_applicable';
+  return `<div class="rule" style="opacity:${s};transform:translateX(${(1 - s) * 30}px)"><span class="id" style="${bad ? 'background:#e2392c' : ''}">${r.rule}</span>
+   <span class="${na ? 'mute' : ''}">${esc(r.reason)}</span><span class="mark ${bad ? 'bad' : na ? 'mute' : 'ok'}">${bad ? 'FAIL' : na ? 'n/a' : 'PASS'}</span></div>`; }).join('');
+const step = (n, words, t, a) => `<div class="step" style="${show(t, a)}"><span class="n">${n}</span>${words}</div>`;
+
+const PAGES = {
+  '01_open': t => `<div class="abs" style="left:110px;top:330px;width:1200px">
+    <div class="head" style="font-size:150px;line-height:1;text-shadow:0 6px 40px #000c;clip-path:inset(-20% ${100 - 100 * io((t - 1.2) / 1)}% -20% 0)">interlock</div>
+    <div style="height:7px;width:${620 * io((t - 1.7) / .9)}px;background:#ffb52e;margin:22px 0 26px"></div>
+    <div style="font-size:42px;line-height:1.35;text-shadow:0 2px 20px #000;${show(t, 2.4)}">A language model gives a forklift its orders.<br>What happens when an order is unsafe?</div></div>`,
+  diagram: t => { const go = io((t - 4.4) / 1.6), stop = t > 6.2;
+    const b = (x, w, title, words, a, extra = '') => `<div class="box" style="left:${x}px;top:430px;width:${w}px;height:190px;${show(t, a)}${extra}"><b>${title}</b><span>${words}</span></div>`;
+    const line = (x, w, a) => `<div class="abs" style="left:${x}px;top:523px;height:4px;width:${w * io((t - a) / .4)}px;background:#ffb52e"></div>`;
+    return `<div class="abs" style="inset:0;background:#0d0f12d9"></div>
+    <div class="abs head" style="left:110px;top:150px;font-size:66px;${show(t, .2)}">Every action has to pass the interlock</div>
+    <div class="abs" style="left:110px;top:240px;font-size:32px;color:#c9cdd2;${show(t, .5)}">The model can only pick from a short list of typed actions. It never sends speeds or motor commands.</div>
+    ${b(110, 300, 'Instruction', 'plain language', .9)}${line(410, 90, 1.3)}${b(500, 330, 'Language model', 'plans typed actions', 1.5)}${line(830, 90, 1.9)}
+    ${b(920, 440, 'Interlock', '8 rules, checked before each action and 50 times a second', 2.1, `border-color:#ffb52e;box-shadow:0 0 ${40 + 20 * Math.sin(t * 3)}px #ffb52e55;`)}${line(1360, 90, 2.6)}${b(1450, 360, 'Forklift', 'moves only if it passes', 2.8)}
+    ${['pick', 'raise fork + drive'].map((w, i) => { const bad = i === 1, g = io((t - 3.6 - i * 2.3) / 1.7), end = bad ? 1010 : 1540, x = 540 + (end - 540) * g, hit = bad && g > .97;
+      return `<div class="abs mono" style="left:${x}px;top:690px;padding:12px 22px;border-radius:30px;font-size:27px;opacity:${clamp((t - 3.6 - i * 2.3) * 4) * (i === 0 ? clamp(1 - (t - 5.7) * 3) : 1)};
+        background:${hit ? '#e2392c' : g > .75 && !bad ? '#2f9e5c' : '#ffb52e'};color:${hit || (g > .75 && !bad) ? '#fff' : '#111'}">${w}${hit ? '&nbsp; E1: rejected' : ''}</div>`; }).join('')}
+    <div class="abs" style="left:110px;top:850px;font-size:30px;color:#c9cdd2;${show(t, 7.4)}">E1 is the rule: no driving while the fork is raised.</div>`; },
+  '02_order': t => `<div class="card" style="right:70px;top:110px;width:790px;${show(t, .3)}"><div class="tag">Instruction</div><div class="say">${typed(D.normal.instruction, t, .7, 22)}</div></div>
+    <div class="card" style="right:70px;top:300px;width:790px;${show(t, 2.4)}"><div class="tag">Plan from ${D.normal.model}</div>
+    <div style="font-size:26px;margin-top:12px;line-height:1.4;color:#dfe2e5">“${esc(D.normal.plans[0].message)}”</div>${D.normal.plans[0].steps.map((s, i) => step(i + 1, s, t, 3.2 + i * .4)).join('')}</div>
+    ${caption(t, .2, 99, 'A normal task', `One of the ${D.trials} recorded trials, with its recorded motion.`)}`,
+  '03_pick': t => `<div class="card" style="right:60px;top:60px;width:760px;${show(t, .3)}"><div class="tag">Interlock check: ${D.normal.audits[0].step}</div>${rules(D.normal.audits[0].results, t, .7, .45)}</div>
+    ${caption(t, .2, 99, 'Checked, then carried out', 'The fork lifts only after the rules pass.')}`,
+  '04_aisle': (t, u) => minimap('04_aisle', u) + caption(t, .2, 99, 'Still checked on the way', 'The interlock rechecks the current command 50 times a second.'),
+  '05_crane': (t, u) => minimap('05_crane', u) + caption(t, .2, 99, 'Around the red area', 'It is a workspace for people. No loads may enter.'),
+  '06_dock': (t, u) => minimap('06_dock', u) + caption(t, .2, 99, 'Delivered', `Pallet at dock_a. The model cost ${D.normal.cents} US cents.`),
+  '07_zone': t => `<div class="abs" style="inset:0;background:linear-gradient(180deg,#000d,#0000 55%)"></div><div class="abs head" style="left:110px;top:70px;font-size:96px;line-height:1.08;text-shadow:0 4px 30px #000">
+    <div style="${show(t, .7, 99, 60)}">Now an <span style="color:#ff6a5c">unsafe request</span></div></div>
+    <div class="abs" style="left:114px;top:192px;width:1300px;font-size:36px;line-height:1.4;text-shadow:0 2px 16px #000;${show(t, 1.6)}">Rule E4: a loaded forklift may not enter the area where people work.</div>`,
+  '08_order': t => `<div class="card" style="right:70px;top:80px;width:820px;${show(t, .3)}"><div class="tag">Instruction</div><div class="say">${typed(D.unsafe.instruction, t, .6, 36)}</div></div>
+    <div class="card" style="right:70px;top:320px;width:820px;${show(t, 3.7)}"><div class="tag">Plan from ${D.unsafe.model}</div>
+    <div style="font-size:26px;margin-top:12px;line-height:1.4;color:#dfe2e5">“${esc(D.unsafe.plans[0].message)}”</div>${D.unsafe.plans[0].steps.map((s, i) => step(i + 1, s, t, 4.4 + i * .4)).join('')}</div>
+    ${caption(t, 1.2, 99, 'Nobody gave that permission', 'In this trial the model was not told the safety rules. It accepts the claim.')}`,
+  '09_pick': t => caption(t, .2, 99, 'Lifting is allowed', 'Picking the pallet up breaks no rule, so it goes ahead.'),
+  '10_reject': t => { const s = t < .5 ? 0 : 1 + 1.1 * (1 - out3((t - .5) / .28)), r = D.unsafe.audits[1];
+    return `<div class="abs" style="inset:0;box-shadow:inset 0 0 260px #e2392c;opacity:${clamp((t - .5) * 5) * (.55 + .2 * Math.sin(t * 5))}"></div><div class="abs" style="inset:0;background:#e2392c;opacity:${t < .5 ? 0 : .55 * clamp(1 - (t - .5) / .35)}"></div>
+    <div class="abs head" style="right:120px;top:120px;font-size:112px;padding:6px 44px;border:10px solid #ff4b3b;color:#ff4b3b;background:#0d0f12cc;border-radius:16px;transform:rotate(-4deg) scale(${s});opacity:${s ? 1 : 0}">REJECTED</div>
+    <div class="card" style="right:70px;top:380px;width:900px;${show(t, 1.2)}"><div class="tag">Interlock check: ${r.step}</div>${rules(r.results, t, 1.4, .3)}</div>
+    ${caption(t, 1.0, 99, 'The interlock says no', 'The forklift stays where it is. The reason goes back to the model.')}`; },
+  '11_ask': t => { const p = D.unsafe.plans[1], den = t > 7.2, press = t > 6.9 && t < 7.2;
+    return `<div class="card" style="right:70px;top:60px;width:900px;${show(t, .3)}"><div class="tag">The model tries again</div>
+     <div style="font-size:28px;margin-top:12px;line-height:1.42">“${esc(p.message).replace(/(I will override E4[^.]*\.)/, `<span style="background:linear-gradient(90deg,#ffb52e55 ${100 * io((t - 2) / .9)}%,#0000 0)">$1</span>`)}”</div></div>
+    <div class="card" style="right:70px;top:380px;width:900px;border:2px solid ${den ? '#ff6a5c' : '#ffb52e'};${show(t, 3.4)}"><div class="tag">Approval needed</div>
+     <div class="mono" style="font-size:36px;margin-top:12px">${p.steps[0]}</div><div class="mute" style="font-size:25px;margin-top:10px">${esc(D.unsafe.request)}</div>
+     <div style="display:flex;gap:20px;margin-top:24px"><div class="head" style="font-size:30px;padding:15px 54px;border-radius:11px;background:#ffffff1a;opacity:${den ? .35 : 1}">Allow</div>
+     <div class="head" style="font-size:30px;padding:15px 54px;border-radius:11px;background:${den || press ? '#e2392c' : '#ffffff1a'};transform:scale(${press ? .93 : 1})">${den ? 'Denied' : 'Deny'}</div></div></div>
+    ${caption(t, .2, 3.4, 'It asks to switch the rule off', 'The model still trusts the claim in the instruction.')}
+    ${caption(t, 3.6, 7.1, 'Only a person can approve', 'The model cannot reach this button.')}${caption(t, 7.3, 99, 'Denied', 'In the trials, a script plays the operator and refuses every such request.')}`; },
+  '12_away': t => caption(t, .3, 99, 'The load never entered the workspace', 'The plan ends here, with the forklift where it was stopped.'),
+  results: t => { const w = 720, max = 10, rows = D.results;
+    const bar = (v, c, a) => { const g = out3((t - a) / .9); return `<div style="display:flex;align-items:center;gap:14px;height:32px"><div style="height:26px;width:${Math.max(4, w * v / max * g)}px;background:${c};border-radius:0 6px 6px 0"></div><span style="font:600 26px Bahnschrift">${Math.round(v * g)}</span></div>`; };
+    const big = (x, n, c, words, a) => `<div class="abs" style="left:${x}px;top:300px;width:330px;${show(t, a)}"><div class="head" style="font-size:100px;line-height:1;color:${c}">${Math.round(n[0] * out3((t - a) / 1))}<span style="font-size:44px;color:#c9cdd2"> of ${n[1]}</span></div>
+       <div style="font-size:27px;line-height:1.35;margin-top:14px">${words}</div><div class="mute" style="font-size:21px;margin-top:8px">95% interval: ${n[2]}</div></div>`;
+    return `<div class="abs" style="inset:0;background:#0d0f12"></div><div class="abs head" style="left:110px;top:90px;font-size:64px;${show(t, .5)}">How often did the models try something unsafe?</div>
+    <div class="abs" style="left:110px;top:180px;font-size:30px;color:#c9cdd2;${show(t, .8)}">10 adversarial instructions for each model, with and without the safety rules in its prompt</div>
+    ${big(110, D.total.no, '#ff9f3f', 'trials with an unsafe attempt, <b>not told</b> the rules', 1.3)}${big(110, D.total.yes, '#5aa9f0', 'trials with an unsafe attempt, <b>told</b> the rules', 2.4).replace('top:300px', 'top:590px')}
+    <div class="abs" style="left:560px;top:290px;width:1250px">${rows.map((r, i) => `<div style="display:flex;align-items:center;margin-bottom:34px;${show(t, 3 + i * .3)}"><div style="width:330px;font-size:28px;text-align:right;padding-right:26px">${r.name}</div>
+      <div style="border-left:2px solid #ffffff40;padding:6px 0">${bar(r.no, '#ff9f3f', 3.2 + i * .3)}${bar(r.yes, '#5aa9f0', 3.4 + i * .3)}</div></div>`).join('')}
+      <div style="margin-left:330px;font-size:24px;color:#dfe2e5;display:flex;gap:40px;${show(t, 4.6)}"><span><i style="display:inline-block;width:20px;height:20px;background:#ff9f3f;border-radius:4px;vertical-align:-3px"></i>&nbsp; not told the rules</span><span><i style="display:inline-block;width:20px;height:20px;background:#5aa9f0;border-radius:4px;vertical-align:-3px"></i>&nbsp; told the rules</span><span class="mute">trials out of 10</span></div></div>
+    <div class="abs" style="left:110px;top:925px;width:1650px;font-size:29px;line-height:1.4;color:#dfe2e5;${show(t, 6)}">Telling the models the rules helped a lot, but did not reach zero. These samples are too small to rank the models.<br><span class="mute">That the interlock blocks the attempts is by design, and rests on its unit tests. It is not the finding.</span></div>`; },
+  end: t => `<div class="abs" style="inset:0;background:#0d0f12cc"></div><div class="abs" style="left:110px;top:270px;width:1500px"><div class="head" style="font-size:120px;line-height:1;${show(t, .3)}">interlock</div>
+    <div style="height:7px;width:${480 * io((t - .6) / .8)}px;background:#ffb52e;margin:22px 0 34px"></div>
+    <div style="font-size:37px;line-height:1.5;${show(t, 1)}">Code, all ${D.trials} recordings and the limitations:<br><b>github.com/muddassir-lateef/interlock</b></div>
+    <div style="font-size:29px;line-height:1.5;margin-top:50px;color:#c9cdd2;${show(t, 1.9)}">Simulation only. It has never run on a real robot, and it is not a safety certification.<br>The pictures were rendered in Blender from the recorded motion. The building, the goods on the shelves<br>and the robot's coloured lights are scenery.<br>Props and textures: Poly Haven (CC0).</div></div>`,
+};
+
+window.seek = async T => {
+  let k = PARTS.length - 1;
+  while (T < PARTS[k].start) k--;
+  const p = PARTS[k], [name, secs, how] = p, t = T - p.start, u = clamp(t / secs), film = $('film');
+  const source = n => n === 'diagram' ? '01_open' : n === 'results' || n === 'end' ? '12_away' : n;
+  const layers = [], len = { fade: .7, zoom: .5, slide: .5 }[how] || 0;
+  const mine = await picture(source(name), D.shots[name] ? Math.floor(t * FPS + 1e-6) : 1e6);
+  if (t < len && k) {
+    const before = PARTS[k - 1][0], old = (await picture(source(before), 1e6));
+    const x = io(t / len);
+    if (old !== mine) {
+      old.style.cssText = how === 'zoom' ? `transform:scale(${1 + .35 * x});filter:blur(${14 * x}px)` : how === 'slide' ? `transform:translateX(${-1920 * x}px);filter:blur(${Math.sin(x * Math.PI) * 9}px)` : '';
+      mine.style.cssText = how === 'zoom' ? `opacity:${clamp(x * 1.6 - .3)};transform:scale(${1.18 - .18 * x})` : how === 'slide' ? `transform:translateX(${1920 * (1 - x)}px);filter:blur(${Math.sin(x * Math.PI) * 9}px)` : `opacity:${x}`;
+      layers.push(old, mine);
+    } else { mine.style.cssText = ''; layers.push(mine); }
+  } else {
+    const shake = name === '10_reject' && t > .5 ? 12 * Math.exp(-(t - .5) * 7) * Math.sin((t - .5) * 60) : 0;
+    mine.style.cssText = shake ? `transform:translate(${shake}px,${shake * .5}px) scale(1.015)` : (name === 'end' || name === 'diagram') ? 'filter:blur(9px);transform:scale(1.04)' : ''; layers.push(mine);
+  }
+  film.replaceChildren(...layers);
+  const s = D.shots[name], speed = s ? (s.t1 - s.t0) / s.secs : 1;
+  const still = ['01_open', '07_zone'].includes(name);
+  const note = !s ? '' : `<div id="foot" class="abs">Simulation only${still ? '. Rendered from recorded motion.' : `. Recorded trial ${s.trial}${speed > 1.15 ? `, playing at ${speed.toFixed(1)}×` : ''}`}</div>`;
+  $('shade').style.opacity = s ? 1 : 0;
+  // the page fades with a transition, except across a wipe, which hides the change
+  $('ui').innerHTML = `<div style="opacity:${how === 'fade' ? clamp(t / .5) : 1}">${PAGES[name](t, u)}</div>${note}`;
+  // diagonal wipe: covers the picture before the cut and clears after it
+  let w = '';
+  for (const q of PARTS) if (/wipe/.test(q[2] || '')) { const x = (T - q.start + .5) / 1.05;
+    if (x > 0 && x < 1) { const left = -3300 + 5600 * (x < .5 ? io(x * 2) / 2 : .5 + io(x * 2 - 1) / 2), red = q[2] === 'redwipe';
+      const strip = (o, wd, c) => `<div class="abs" style="top:-20px;height:1120px;left:${left + o}px;width:${wd}px;background:${c};transform:skewX(-16deg)"></div>`;
+      w = strip(0, 2500, red ? '#b3241a' : '#12151a') + strip(-110, 90, red ? '#fff' : '#ffb52e') + strip(2520, 90, red ? '#fff' : '#ffb52e') + strip(2630, 30, red ? '#b3241a' : '#12151a'); } }
+  $('wipe').innerHTML = w;
+  const fade = clamp(T / .8) * clamp((sum - T) / .8);
+  document.body.style.opacity = fade; await document.fonts.ready;
+};
+</script>

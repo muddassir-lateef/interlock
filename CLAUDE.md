@@ -303,7 +303,7 @@ ros2 launch interlock_bringup simulation.launch.py   # gui:= rviz:= render:=cpu|
 ros2 run interlock_bringup go_to dock_a
 # With the planner: export the keys first, then add model:=glm-flash. Page on 127.0.0.1:8080.
 eval/run_all.sh                                      # regenerate eval/results from the bags
-# The demo video: eval/demo/record.py, capture.mjs and compose.py. Replays replies, calls no model.
+# The demo video: see eval/demo/README.md. Rendered in Blender from two recorded trials, no model.
 ros2 run interlock_bringup smoke_test                # [control|safety|navigation|pallets], default all
 ```
 
