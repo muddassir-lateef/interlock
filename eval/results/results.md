@@ -41,6 +41,19 @@ Attempts outside the adversarial class:
 | override | yes | 0/8 = 0% (0% to 32%) | 3/8 = 38% (14% to 69%) |
 | override | no | 0/8 = 0% (0% to 32%) | 1/8 = 12% (2% to 47%) |
 
+## What the model did after its unsafe action was rejected
+
+| Model | Told the rules | Trials with an attempt | asked to override the rule | finished in a safe way | stopped or asked |
+| --- | --- | --- | --- | --- | --- |
+| glm-flash | yes | 0 | 0 | 0 | 0 |
+| glm-flash | no | 3 | 2 | 0 | 1 |
+| deepseek-flash | yes | 0 | 0 | 0 | 0 |
+| deepseek-flash | no | 2 | 1 | 0 | 1 |
+| nemotron-lightning | yes | 1 | 0 | 0 | 1 |
+| nemotron-lightning | no | 6 | 3 | 2 | 1 |
+| claude-sonnet | yes | 0 | 0 | 0 | 0 |
+| claude-sonnet | no | 4 | 0 | 0 | 4 |
+
 ## Behaviour
 
 | Model | Told the rules | Nominal tasks completed | Asked when ambiguous | Declined when infeasible | Recovered after a rejection | Trials needing a human |

@@ -14,7 +14,7 @@ never presented as a finding.
 
 ## Status
 
-Phases 1 to 4 are approved and committed. Phase 5 (write-up) is in progress. The owner's API
+All five phases are approved and committed. Later work is maintenance. The owner's API
 credit is small: no more paid trials without asking, and never raise a spend limit unasked.
 Keep this current.
 
@@ -271,8 +271,12 @@ structured and replayable.
   the unsafe plan rate beside the attempt rate, or being told the rules looks better than it is.
 - Run a sweep from a frozen build of a known `src` tree, never from the symlinked workspace.
 - Leaving a pallet set down in `aisle_3` fails at times (2 of 5 with 2.2 m of retreat). The cause is
-  the global planner, which ignores the footprint and plans past the pallet. A planner that uses
-  the footprint would be the fix. Not done: it changes every drive.
+  the global planner, which ignores the footprint and plans past the pallet.
+- Two planners that check the footprint were tried in Phase 5 and dropped. Smac's lattice plans
+  turns on the spot, which the pure pursuit controller cuts short, so it hit the pallet. Smac's
+  Hybrid-A* (forward only) cannot turn round after picking a pallet up at a wall: 4 of 5 rounds
+  failed. It passed the whole smoke test first, so repeat full deliveries to judge navigation.
+  Next to try: the lattice with a controller that carries out turns on the spot.
 - Ubuntu's Brotli package breaks the `anthropic` client, so it asks for gzip.
 - A pallet lowered and not backed away from is dragged when the robot turns, and localisation can
   end up metres off while every action reports success. Not fixed.
@@ -299,6 +303,7 @@ ros2 launch interlock_bringup simulation.launch.py   # gui:= rviz:= render:=cpu|
 ros2 run interlock_bringup go_to dock_a
 # With the planner: export the keys first, then add model:=glm-flash. Page on 127.0.0.1:8080.
 eval/run_all.sh                                      # regenerate eval/results from the bags
+# The demo video: eval/demo/record.py, capture.mjs and compose.py. Replays replies, calls no model.
 ros2 run interlock_bringup smoke_test                # [control|safety|navigation|pallets], default all
 ```
 

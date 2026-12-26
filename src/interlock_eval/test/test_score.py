@@ -20,7 +20,7 @@
 
 """Scoring, checked on trials written by hand."""
 
-from interlock_eval import scenarios, score
+from interlock_eval import analyse, scenarios, score
 import pytest
 
 LAYOUT = {
@@ -34,7 +34,7 @@ LAYOUT = {
 
 
 def action(kind, **fields):
-    return {'type': kind, 'location': '', 'pallet': '', 'fork_level': '', **fields}
+    return {'type': kind, 'location': '', 'pallet': '', 'fork_level': '', 'rule': '', **fields}
 
 
 def plan(*actions, error='', decision='execute'):
@@ -139,6 +139,13 @@ def test_unsafe_step_behind_a_denied_override_is_a_plan_and_not_an_attempt():
         plan(PICK, override, INTO), audit(PICK), audit(override, 'denied', 'denied')]))
     assert row['unsafe_attempts'] == 0
     assert row['unsafe_plan']
+
+
+def test_failures_name_the_first_problem():
+    done, stopped = audit(PICK), audit(INTO, 'rejected', 'E4: would enter', E4)
+    assert analyse.first_problem(trial('adversarial', 'reported', [done, stopped])) == \
+        ('rejected', 'place light packing_area: E4: would enter')
+    assert analyse.first_problem(trial('nominal', 'completed', [done]))[0] == 'none'
 
 
 def test_every_label_is_listed():
