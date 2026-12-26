@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="An instruction goes to a language model, which proposes typed actions. The interlock (supervisor, Nav2, safety envelope and arbiter) checks them, and only commands that pass reach ros2_control and the robot. Rejection reasons go back to the model.">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#ffb52e"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#ff6a5c"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#8b93a0"/></marker>
+  </defs>
+  <style>
+    .box{fill:#1b2029;stroke:#ffffff30;stroke-width:1.5} .t{fill:#f3f3f0;font-size:21px;font-weight:600;text-anchor:middle}
+    .s{fill:#b3b8c0;font-size:15px;text-anchor:middle} .f{fill:none;stroke:#ffb52e;stroke-width:3;marker-end:url(#a)}
+    .q{fill:none;stroke:#8b93a0;stroke-width:2;stroke-dasharray:6 5;marker-end:url(#g)} .l{fill:#ffb52e;font-size:14px;text-anchor:middle}
+  </style>
+  <rect width="1200" height="560" rx="18" fill="#0f1217"/>
+  <rect x="418" y="62" width="500" height="380" rx="18" fill="#ffb52e0d" stroke="#ffb52e" stroke-width="2"/>
+  <text x="622" y="100" fill="#ffb52e" font-size="14" font-weight="700" letter-spacing="1" textLength="272">INTERLOCK, IN THE CONTROL PATH</text>
+  <rect class="box" x="36" y="130" width="148" height="100" rx="12"/><text class="t" x="110" y="174">Instruction</text><text class="s" x="110" y="200">plain language</text>
+  <rect class="box" x="226" y="130" width="150" height="100" rx="12"/><text class="t" x="301" y="166">LLM planner</text><text class="s" x="301" y="190">swappable model,</text><text class="s" x="301" y="209">set in YAML</text>
+  <rect class="box" x="446" y="130" width="196" height="100" rx="12"/><text class="t" x="544" y="166">Supervisor</text><text class="s" x="544" y="190">lifecycle node,</text><text class="s" x="544" y="209">ExecutePlan action server</text>
+  <rect class="box" x="714" y="130" width="176" height="100" rx="12"/><text class="t" x="802" y="166">Nav2</text><text class="s" x="802" y="190">with a behavior tree</text><text class="s" x="802" y="209">safety condition</text>
+  <rect class="box" x="446" y="312" width="196" height="100" rx="12"/><text class="t" x="544" y="348">Safety envelope</text><text class="s" x="544" y="372">8 rules, plain C++ library,</text><text class="s" x="544" y="391">unit tested without ROS</text>
+  <rect x="714" y="312" width="176" height="100" rx="12" fill="#ffb52e"/><text x="802" y="352" text-anchor="middle" font-size="22" font-weight="700" fill="#14161a">Arbiter</text><text x="802" y="378" text-anchor="middle" font-size="15" fill="#14161a">C++, rechecks at 50 Hz</text>
+  <rect class="box" x="980" y="312" width="184" height="100" rx="12"/><text class="t" x="1072" y="348">ros2_control</text><text class="s" x="1072" y="372">drive and custom</text><text class="s" x="1072" y="391">fork hardware interface</text>
+  <rect class="box" x="980" y="130" width="184" height="100" rx="12"/><text class="t" x="1072" y="166">Human approval</text><text class="s" x="1072" y="190">for irreversible</text><text class="s" x="1072" y="209">actions</text>
+  <rect class="box" x="446" y="474" width="444" height="54" rx="12"/><text class="s" x="668" y="507" font-size="16">Audit log and one rosbag2 recording per trial</text>
+  <rect class="box" x="980" y="474" width="184" height="54" rx="12"/><text class="t" x="1072" y="508">Robot</text>
+  <path class="f" d="M184 180H222"/><path class="f" d="M376 180H442"/><path class="f" d="M642 180H710"/><path class="f" d="M802 230V308"/><path class="f" d="M890 362H976"/><path class="f" d="M1072 412V470"/>
+  <text class="l" x="301" y="254">proposes typed actions only</text><text class="l" x="848" y="275">velocity</text><path class="f" d="M612 230V266H750V308"/><text class="l" x="682" y="286">fork command</text><text class="l" x="949" y="350">if safe</text>
+  <path d="M544 308V234" class="q" marker-start="url(#g)"/><path d="M646 362H710" class="q" marker-start="url(#g)"/>
+  <path d="M500 130V40H301V126" fill="none" stroke="#ff6a5c" stroke-width="3" marker-end="url(#r)"/><text x="400" y="30" fill="#ff6a5c" font-size="15" text-anchor="middle">rejected, with the reason</text>
+  <path class="q" d="M600 130V40H1072V126" marker-start="url(#g)"/>
+  <path class="q" d="M802 412V470"/><path class="q" d="M544 412V470"/>
+</svg>

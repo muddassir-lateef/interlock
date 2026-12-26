@@ -178,8 +178,9 @@ structured and replayable.
 
 **Claims:**
 
-- Simulation only. Never imply it has run on real hardware or in a real facility. The
-  first paragraph of the README says so.
+- Simulation only. Never imply it has run on real hardware or in a real facility. The README
+  says so under "Scope and limitations", at the end, and opens with the pitch and the video
+  (owner's decision, 2026-12-26, instead of the first paragraph).
 - Not a safety certification, and never described as one. No claim of compliance with
   any safety standard.
 - Never state a number that a script in the repo cannot regenerate from the bags.
