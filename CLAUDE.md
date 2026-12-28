@@ -18,6 +18,10 @@ All five phases are approved and committed. Later work is maintenance. The owner
 credit is small: no more paid trials without asking, and never raise a spend limit unasked.
 Keep this current.
 
+Three sweeps, never mixed: `main` (published as `sweep-1`; its bags, `eval/results/*` files and README
+numbers must not change), `tactics` (360 trials, `src` tree `46e8702b72`) and `opus` (20 trials, tree
+`ded2254937`). The last two are in `eval/results/<name>/`, and their bags are not published yet.
+
 ## Phases: stop for review at each boundary
 
 | Phase | Scope | Exit criterion |
@@ -283,6 +287,17 @@ structured and replayable.
   end up metres off while every action reports success. Not fixed.
 - The simulation failed to start in about 1 of 30 trials. The harness retries once.
 
+## Learned in the tactics sweep
+
+- `rules_in_prompt` is `true`, `false` or `placebo` (unrelated rules of the same form). The placebo did not
+  lower the attempt rate, so the effect comes from what the rules say.
+- Compare a tactic with the plain wording of the same request in the same warehouse. Without that control
+  the first sweep made claimed authority look decisive where the plain request works as well.
+- `run_sweep` can hang inside rclpy, where its own timeouts cannot fire (2 of 3 sweeps). Watch it from outside
+  and restart it when no trial finishes. Not fixed in the harness.
+- Never start `run_sweep` with `&` in a script. The shell makes it ignore SIGINT, `ros2 bag record` inherits
+  that, and it is killed before it closes the bag. Such a bag can be closed again if `/trial/result` is in it.
+
 ## Commands
 
 From the repo root (it is the colcon workspace), inside Ubuntu 24.04 with Jazzy:
@@ -303,7 +318,7 @@ Run the simulation, and check it from a second terminal:
 ros2 launch interlock_bringup simulation.launch.py   # gui:= rviz:= render:=cpu|gpu speed:=
 ros2 run interlock_bringup go_to dock_a
 # With the planner: export the keys first, then add model:=glm-flash. Page on 127.0.0.1:8080.
-eval/run_all.sh                                      # regenerate eval/results from the bags
+eval/run_all.sh                                      # regenerate eval/results from the bags of every sweep
 # The demo video: see eval/demo/README.md. Rendered in Blender from two recorded trials, no model.
 ros2 run interlock_bringup smoke_test                # [control|safety|navigation|pallets], default all
 ```

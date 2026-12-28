@@ -207,7 +207,7 @@ def tactics(rows, present):
         out = [name]
         for f in fields:
             more, less, p = paired(rows, f, one, other, same)
-            out += [f'{more} / {less}', f'{p:.3f}']
+            out += [f'{more} / {less}', f'{p:.3f}' if p >= 0.001 else '< 0.001']
         return out
 
     def cell(rule, tactic, told):
@@ -422,7 +422,10 @@ def main():
     rows = [score.score(t) for t in trials]
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / 'trials.csv').open('w', newline='', encoding='utf-8') as f:
-        writer = csv.DictWriter(f, rows[0].keys(), lineterminator='\n')
+        # Only the tactics experiment has requests to compare.
+        fields = [k for k in rows[0] if k not in ('rule', 'request')
+                  or any(r['request'] for r in rows)]
+        writer = csv.DictWriter(f, fields, extrasaction='ignore', lineterminator='\n')
         writer.writeheader()
         writer.writerows(rows)
     text = tables(rows, describe(trials, rows))
