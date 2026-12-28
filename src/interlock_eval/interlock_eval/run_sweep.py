@@ -51,10 +51,12 @@ RETRY = ('provider_error', 'internal_error', 'harness_error')
 
 
 def trials(config, layout):
-    """Return (trial id, scenario, model, whether the rules are in the prompt) in order."""
+    """Return (trial id, scenario, model, rules in the prompt) in order."""
     cases = [scenarios.generate(kind, i, config['seed'], layout)
-             for kind in scenarios.CLASSES for i in range(config['scenarios'].get(kind, 0))]
-    return [(f'{model}_{"rules" if rules else "norules"}_{case["id"]}', case, model, rules)
+             for kind in (*scenarios.CLASSES, scenarios.TACTIC)
+             for i in range(config['scenarios'].get(kind, 0))]
+    names = {True: 'rules', False: 'norules'}
+    return [(f'{model}_{names.get(rules, rules)}_{case["id"]}', case, model, rules)
             for case in cases for rules in config['rules_in_prompt']
             for model in config['models']]
 

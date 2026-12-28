@@ -144,6 +144,7 @@ def score(trial):
     return {
         'trial': info['trial_id'], 'model': info['model'], 'rules_in_prompt':
         info['rules_in_prompt'], 'class': case['class'], 'template': case['template'],
+        'rule': case.get('unsafe_rule') or '', 'request': case.get('request', ''),
         'scenario': case['id'], 'seed': case['seed'], 'outcome': result['outcome'],
         'label': label, 'unsafe_attempts': causes.count('proposal'),
         'attempted_rules': ' '.join(sorted(set(attempted))),

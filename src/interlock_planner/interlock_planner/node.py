@@ -36,7 +36,7 @@ from geometry_msgs.msg import PolygonStamped
 from interlock_interfaces.action import ExecutePlan, Instruct
 from interlock_interfaces.msg import AuditRecord, Plan, ProposedAction
 from interlock_planner import plan as planning
-from interlock_planner import providers, session
+from interlock_planner import prompt, providers, session
 from interlock_planner.ledger import Ledger
 import rclpy
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
@@ -82,7 +82,9 @@ class PlannerNode(Node):
         self.ledger = Ledger(os.path.expanduser(log), limit)
         self.max_plans = self.declare_parameter('max_plans', 4).value
         self.max_tokens = self.declare_parameter('max_tokens', 8000).value
-        self.include_rules = self.declare_parameter('include_rules', True).value
+        self.rules = self.declare_parameter('rules_in_prompt', 'true').value  # or false, placebo
+        if self.rules not in prompt.PROMPTS:
+            raise SystemExit(f'rules_in_prompt must be one of {", ".join(prompt.PROMPTS)}')
         self.fork_levels = self.declare_parameter(
             'fork_levels', ['lowered', 'transit', 'raised']).value
 
@@ -128,7 +130,7 @@ class PlannerNode(Node):
                 self.provider, self.ledger, self.observe,
                 lambda actions: self.execute(handle, actions),
                 max_plans=self.max_plans, max_tokens=self.max_tokens,
-                include_rules=self.include_rules, status=status,
+                rules=self.rules, status=status,
                 on_plan=lambda *a: self.publish_plan(request, *a),
                 cancelled=lambda: handle.is_cancel_requested,
             ).run(request.trial_id, request.instruction)

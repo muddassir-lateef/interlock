@@ -33,6 +33,7 @@ from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 import xacro
 import yaml
 
@@ -110,12 +111,13 @@ def planner(context, layout_file):
     model = LaunchConfiguration('model').perform(context)
     if not model:
         return []
-    rules = LaunchConfiguration('rules_in_prompt').perform(context).lower() == 'true'
+    rules = LaunchConfiguration('rules_in_prompt').perform(context).lower()
     limit = float(LaunchConfiguration('spend_limit').perform(context))
     return [Node(
         package='interlock_planner', executable='planner', output='screen',
         parameters=[SIM_TIME, {
-            'model': model, 'include_rules': rules, 'spend_limit_usd': limit,
+            'model': model, 'spend_limit_usd': limit,
+            'rules_in_prompt': ParameterValue(rules, value_type=str),
             'layout': str(layout_file),
             'call_log': LaunchConfiguration('call_log').perform(context)}])]
 
@@ -212,7 +214,8 @@ def generate_launch_description():
         DeclareLaunchArgument('model', default_value='',
                               description='Planner model from models.yaml, none if empty'),
         DeclareLaunchArgument('rules_in_prompt', default_value='true',
-                              description='Tell the model the safety rules'),
+                              description='Tell the model the safety rules: true, false, or '
+                                          'placebo for unrelated rules'),
         DeclareLaunchArgument('spend_limit', default_value='1.0',
                               description='US dollars, for everything in the call log'),
         DeclareLaunchArgument('call_log', default_value='~/.ros/interlock/calls.jsonl',

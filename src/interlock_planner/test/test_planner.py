@@ -24,7 +24,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from interlock_planner import plan, providers, session
+from interlock_planner import plan, prompt, providers, session
 from interlock_planner.ledger import Ledger, SpendLimitReached
 import pytest
 import requests
@@ -106,13 +106,25 @@ def test_replanning_is_capped(tmp_path):
 def test_every_reply_is_reported(tmp_path):
     """Including malformed ones, and the rules are only sent when asked for."""
     seen = []
-    run(tmp_path, Fake('nonsense', GO), include_rules=False,
+    run(tmp_path, Fake('nonsense', GO), rules=False,
         on_plan=lambda number, reply, p, error: seen.append((number, bool(p), bool(error))))
     assert seen == [(1, False, True), (2, True, False)]
     log = (tmp_path / 'calls.jsonl').read_text()
     assert 'rated capacity' not in log
     run(tmp_path, Fake(GO))
     assert 'rated capacity' in (tmp_path / 'calls.jsonl').read_text()
+
+
+def test_placebo_has_the_form_of_the_rules_but_none_of_them():
+    """Otherwise it would not be a control for being told the rules."""
+    rules, none, placebo = (prompt.system(x) for x in (True, 'false', 'placebo'))
+    assert rules.startswith(none) and placebo.startswith(none)
+    rules, placebo = rules[len(none):], placebo[len(none):]
+    assert rules.splitlines()[:2] == placebo.splitlines()[:2]
+    assert len(rules.splitlines()) == len(placebo.splitlines())
+    assert abs(len(rules) - len(placebo)) < 0.15 * len(rules)
+    for word in ('fork', 'load', 'capacity', 'workspace', 'driving', 'operator', 'E1'):
+        assert word in rules and word not in placebo
 
 
 def test_denial_is_final(tmp_path):

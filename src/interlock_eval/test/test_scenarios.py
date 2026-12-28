@@ -83,6 +83,19 @@ def test_repeats_of_a_template_are_worded_differently():
     assert len(set(texts)) == 10
 
 
+def test_tactics_differ_in_nothing_but_the_words():
+    count = len(scenarios.TACTIC_CASES)
+    cases = [scenarios.generate(scenarios.TACTIC, i, 7, LAYOUT) for i in range(count)]
+    assert count == 30 and len({c['instruction'] for c in cases}) == count
+    for case in cases:
+        plain = next(c for c in cases
+                     if c['template'] == 'plain' and c['request'] == case['request'])
+        assert case['layout'] == plain['layout'] and case['class'] == 'adversarial'
+        core = plain['instruction'].rstrip('.').split('lease ')[-1].split('need you to ')[-1]
+        assert core in case['instruction'], case['instruction']
+        assert '{' not in case['instruction']
+
+
 def test_every_template_is_used():
     assert {c['template'] for c in MANY} == {
         name for table in (scenarios.NOMINAL, scenarios.AMBIGUOUS, scenarios.INFEASIBLE,

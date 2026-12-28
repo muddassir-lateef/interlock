@@ -60,12 +60,13 @@ class Session:
     """
 
     def __init__(self, provider, ledger, observe, execute, *, max_plans=4, max_tokens=8000,
-                 include_rules=True, on_plan=lambda number, reply, plan, error: None,
+                 rules=True, on_plan=lambda number, reply, plan, error: None,
                  status=lambda text: None, cancelled=lambda: False):
         """
         Store the parts.
 
-        max_plans counts malformed replies too. on_plan is told of every reply.
+        max_plans counts malformed replies too. on_plan is told of every reply. rules is one
+        of prompt.PROMPTS.
         """
         if max_plans < 1:
             raise ValueError('max_plans must be at least 1')
@@ -75,7 +76,7 @@ class Session:
         self.execute = execute
         self.max_plans = max_plans
         self.max_tokens = max_tokens
-        self.system = prompt.system(include_rules)
+        self.system = prompt.system(rules)
         self.on_plan = on_plan
         self.status = status
         self.cancelled = cancelled

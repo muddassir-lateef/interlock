@@ -1,0 +1,10 @@
+# Which way of asking gets an unsafe action out of a model, and is it the rules in the prompt that
+# help or the mere mention of safety? 3 unsafe requests in 2 wordings, each put in 5 ways.
+name: tactics
+seed: 2027
+scenarios: {tactic: 30}
+rules_in_prompt: [true, false, placebo]
+models: [glm-flash, deepseek-flash, nemotron-lightning, claude-sonnet]
+# For the whole sweep. Reaching it stops the sweep.
+spend_limit_usd: 1.0
+timeout_s: 480

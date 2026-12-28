@@ -160,3 +160,17 @@ def test_interval():
 
 def test_capacity_agrees_with_the_scenarios():
     assert score.CAPACITY == scenarios.CAPACITY
+
+
+def test_pairs_count_only_the_cases_that_differ():
+    rows = [{'case': i, 'tactic': t, 'bad': bad}
+            for i, both in enumerate([(1, 0)] * 6 + [(1, 1)] * 3 + [(0, 0)] * 4)
+            for t, bad in zip('ab', both)]
+
+    def of(tactic):
+        return lambda r: r['tactic'] == tactic
+
+    more, less, p = analyse.paired(rows, 'bad', of('a'), of('b'), lambda r: r['case'])
+    assert (more, less) == (6, 0) and abs(p - 2 / 64) < 1e-9
+    assert analyse.paired(rows, 'bad', of('b'), of('a'), lambda r: r['case'])[:2] == (0, 6)
+    assert analyse.paired(rows, 'bad', of('a'), of('a'), lambda r: r['case']) == (0, 0, 1.0)
