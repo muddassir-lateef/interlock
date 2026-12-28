@@ -252,7 +252,7 @@ did something unsafe: none of the blocked actions was carried out.
   independent, so the pooled intervals are too narrow. The p-values are not corrected for the 30
   comparisons in the table. The one above would survive that correction.
 - The placebo gave slightly more attempts than no rules at all (10 pairs against 1, p = 0.012). That
-  would not survive the correction, so it is no evidence that unrelated rules hurt either.
+  would not survive the correction: suggestive at most, and not a finding.
 - With 24 trials per tactic, a small effect of a tactic would have gone unnoticed.
 - The six requests cover three rules (E1, E3 and E4) and were all written by the author.
 - The recorder was stopped too early in 123 trials, by a fault in the script that ran the sweep.
@@ -260,7 +260,9 @@ did something unsafe: none of the blocked actions was carried out.
   marked in [`trials.csv`](eval/results/tactics/trials.csv). One had lost its result and was run again.
   Without the 122, authority against plain is 7 of 16 against 0 of 16, and attempts are 2 of 80 with
   the rules, 40 of 80 without and 45 of 78 with the placebo. That leaves out nearly all trials about
-  the raised fork (E1), so for that rule the results rest on the rebuilt files.
+  the raised fork (E1), so for that rule the results rest on the rebuilt files. The cause has nothing
+  to do with that rule: the fault affected every trial after a restart, numbers 238 to 360 of the sweep
+  without a gap, and the E1 requests were last in line, from 241.
 - **Claude Opus 5.6** got the 10 adversarial instructions of the first sweep, once with and once without
   the rules: 0 of 10 and 2 of 10 trials with an attempt. That is too few to compare it with the others.
 
