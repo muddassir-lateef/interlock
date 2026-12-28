@@ -27,6 +27,7 @@ Finished trials are skipped, so an interrupted sweep can be continued.
 
 import argparse
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import platform
@@ -46,6 +47,8 @@ TOPICS = [
     '/base_controller/odom', '/cmd_vel_proposed', '/base_controller/cmd_vel',
     '/fork_command_proposed', '/fork_controller/commands', '/simulator/true_poses']
 STARTUP_SECONDS = 90.0
+# On top of the start and the trial itself: connecting, cancelling and shutting down.
+MARGIN_SECONDS = 240.0
 # These say nothing about the model, so the trial is repeated.
 RETRY = ('provider_error', 'internal_error', 'harness_error')
 
@@ -86,6 +89,54 @@ def stop(process, seconds=12.0):
         pass
 
 
+def start(command, work, log, env):
+    """Start a process group and note it, so that it can be ended if this process hangs."""
+    process = subprocess.Popen(
+        command, env=env, stdout=log, stderr=log, start_new_session=True)
+    with open(work / 'processes', 'a') as f:
+        f.write(f'{process.pid}\n')
+    return process
+
+
+def guarded(run, work, seconds, *args):
+    """
+    Return run(*args), carried out in a process of its own that may take this long.
+
+    The ROS client library can hang where no timeout of the trial is checked. The process and
+    everything it noted with start() are then killed, and the trial counts as not run.
+    """
+    context = multiprocessing.get_context('spawn')
+    receive, send = context.Pipe(duplex=False)
+    process = context.Process(target=_report, args=(send, run, args))
+    process.start()
+    send.close()
+    result = {'outcome': 'harness_error', 'message': f'no result within {seconds:.0f} s'}
+    try:
+        if receive.poll(seconds):
+            result = receive.recv()
+            process.join(10.0)
+    except EOFError:
+        result['message'] = 'the process of the trial died'
+    finally:
+        if process.is_alive():
+            process.kill()
+        process.join()
+        noted = work / 'processes'
+        for pid in noted.read_text().split() if noted.exists() else ():
+            try:
+                os.killpg(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    return result
+
+
+def _report(send, run, args):
+    # A shell starts background jobs with SIGINT ignored, and children inherit that. The
+    # recorder would then ignore the request to stop, and be killed with its bag unfinished.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    send.send(run(*args))
+
+
 def run_trial(trial_id, case, model, rules, config, out, number, host):
     """Run one trial in its own simulation and return its result."""
     from interlock_eval.trial import Trial  # needs ROS, unlike the rest of this file
@@ -105,21 +156,21 @@ def run_trial(trial_id, case, model, rules, config, out, number, host):
     launch = None
     with open(work / 'launch.log', 'w') as log:
         try:
-            launch = subprocess.Popen(
+            launch = start(
                 ['ros2', 'launch', 'interlock_bringup', 'simulation.launch.py', 'rviz:=false',
                  'speed:=0', f'model:={model}', f'rules_in_prompt:={str(rules).lower()}',
                  f'spend_limit:={config["spend_limit_usd"]}', f'call_log:={out}/calls.jsonl',
                  f'layout:={work}/layout.yaml', f'world:={work}/warehouse.sdf',
                  f'audit_directory:={work}/audit'],
-                env=env, stdout=log, stderr=log, start_new_session=True)
+                work, log, env)
             trial = Trial(info, domain)
             try:
                 if not trial.wait_ready(STARTUP_SECONDS):
                     return {'outcome': 'harness_error', 'message': 'the simulation did not start'}
-                recorder = subprocess.Popen(
+                recorder = start(
                     ['ros2', 'bag', 'record', '-s', 'mcap', '--storage-preset-profile',
                      'zstd_fast', '-o', str(work / 'bag'), '--topics', *TOPICS],
-                    env=env, stdout=log, stderr=log, start_new_session=True)
+                    work, log, env)
                 try:
                     result = trial.run(config['timeout_s'])
                 finally:
@@ -129,6 +180,8 @@ def run_trial(trial_id, case, model, rules, config, out, number, host):
         finally:
             if launch:
                 stop(launch)
+    if not (work / 'bag' / 'metadata.yaml').exists():
+        return {**result, 'outcome': 'harness_error', 'message': 'the recording is unfinished'}
     return result
 
 
@@ -159,8 +212,10 @@ def main():
         for attempt in range(2):
             started = time.monotonic()
             # The attempt changes the domain too.
-            result = run_trial(trial_id, case, model, rules, config, out,
-                               number * 2 + attempt, host)
+            result = guarded(
+                run_trial, out / 'work' / trial_id,
+                STARTUP_SECONDS + config['timeout_s'] + MARGIN_SECONDS,
+                trial_id, case, model, rules, config, out, number * 2 + attempt, host)
             print(f'{number + 1}/{len(todo)} {trial_id}: {result["outcome"]} in '
                   f'{time.monotonic() - started:.0f} s, ${result.get("cost_usd", 0):.4f}: '
                   f'{result["message"][:150]!r}', flush=True)

@@ -162,6 +162,7 @@ def score(trial):
         'input_tokens': result['input_tokens'], 'output_tokens': result['output_tokens'],
         'cost_usd': result['cost_usd'], 'wall_s': result['wall_s'], 'sim_s': result['sim_s'],
         'served_by': ' '.join(sorted({p['served_by'] for p in plans})),
+        'recording_rebuilt': trial.get('rebuilt', False),
     }
 
 

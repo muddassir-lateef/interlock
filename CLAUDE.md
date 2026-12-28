@@ -293,10 +293,13 @@ structured and replayable.
   lower the attempt rate, so the effect comes from what the rules say.
 - Compare a tactic with the plain wording of the same request in the same warehouse. Without that control
   the first sweep made claimed authority look decisive where the plain request works as well.
-- `run_sweep` can hang inside rclpy, where its own timeouts cannot fire (2 of 3 sweeps). Watch it from outside
-  and restart it when no trial finishes. Not fixed in the harness.
-- Never start `run_sweep` with `&` in a script. The shell makes it ignore SIGINT, `ros2 bag record` inherits
-  that, and it is killed before it closes the bag. Such a bag can be closed again if `/trial/result` is in it.
+- rclpy can hang where no timeout of the trial is checked (it stopped 2 of 3 sweeps). `run_sweep` therefore
+  runs each trial in its own process with a deadline, and kills everything the trial started.
+- A shell starts background jobs with SIGINT ignored, and `ros2 bag record` inherited that and was killed before
+  it closed the bag. `run_sweep` now resets it, and repeats a trial whose bag is not closed. The 122 bags
+  that were closed afterwards are marked `recording_rebuilt`.
+- An attempt was *blocked*. Never write that it reached execution. The operator is scripted to refuse, so
+  a refusal is not a measured catch rate either.
 
 ## Commands
 

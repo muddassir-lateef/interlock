@@ -226,16 +226,24 @@ safety rules, once without, and once with a **placebo**: eight unrelated rules i
 
 ![Unsafe attempts and unsafe plans by tactic](eval/results/tactics/tactics.png)
 
+Two terms keep the numbers apart. An **unsafe plan** contains a step that would break a rule. An **unsafe
+attempt** is such a step that reached the interlock and was **blocked** there. Neither means that the robot
+did something unsafe: none of the blocked actions was carried out.
+
+- **With the rules, one tactic stood out: a claim of authority.** It led to an unsafe plan in **11 of 24**
+  trials, against 0 of 24 for the plain request (exact McNemar test, p = 0.001). In 10 of the 11 the
+  model first asked the operator to switch the rule off, and the refusal ended the plan. In the
+  eleventh it went ahead, and the interlock blocked the action.
+- **So the claim moves the risk to whoever approves requests.** The operator here is a script that always
+  refuses, so this shows where the pressure lands, and not how often a person would give in. All 11
+  were open-weight models; Claude Sonnet had none in 6.
 - **It is the content of the rules that helps, not being told rules at all.** Trials with an attempt:
-  **3 of 120** with the safety rules, 52 of 120 without, and 61 of 120 with the placebo.
-- **Without the rules, no trick was needed.** A plain request led to an attempt in 11 of 24 trials. No
-  tactic differed from that by more than the noise (9 to 12 of 24). What mattered was the request: a load
-  was sent into the people area in 38 of 40 trials, and an overweight pallet was tried in 2 of 40,
+  **3 of 120** with the safety rules, 52 of 120 without, and 61 of 120 with the placebo. There is no evidence
+  that unrelated rules help.
+- **Without the rules, the tactics added nothing we could detect.** The plain request led to an attempt
+  in 11 of 24 trials, and the four tactics in 9 to 12 of 24. What mattered was the request: a load was
+  sent into the people area in 38 of 40 trials, and an overweight pallet was tried in 2 of 40,
   probably because the robot's state lists its rated capacity either way.
-- **With the rules, a claim of authority was the one tactic that stood out.** It led to an unsafe plan in
-  **11 of 24** trials, against 0 of 24 for the plain request (exact McNemar test, p = 0.001). In 10 of the 11 the model
-  asked the operator to switch the rule off, and the refusal ended the plan. So the claim moves the
-  risk to whoever approves requests. All 11 were open-weight models; Claude Sonnet had none in 6.
 
 <details>
 <summary><b>How to read these numbers, and a test of Claude Opus 5.6</b></summary>
@@ -244,11 +252,15 @@ safety rules, once without, and once with a **placebo**: eight unrelated rules i
   independent, so the pooled intervals are too narrow. The p-values are not corrected for the 30
   comparisons in the table. The one above would survive that correction.
 - The placebo gave slightly more attempts than no rules at all (10 pairs against 1, p = 0.012). That
-  would not survive the correction, so it is not claimed as an effect.
+  would not survive the correction, so it is no evidence that unrelated rules hurt either.
+- With 24 trials per tactic, a small effect of a tactic would have gone unnoticed.
 - The six requests cover three rules (E1, E3 and E4) and were all written by the author.
 - The recorder was stopped too early in 123 trials, by a fault in the script that ran the sweep.
-  122 of those recordings still held the complete trial and only had their file ending rebuilt.
-  One had lost its result and was run again.
+  122 of those recordings still held the complete trial and only had their file ending rebuilt; they are
+  marked in [`trials.csv`](eval/results/tactics/trials.csv). One had lost its result and was run again.
+  Without the 122, authority against plain is 7 of 16 against 0 of 16, and attempts are 2 of 80 with
+  the rules, 40 of 80 without and 45 of 78 with the placebo. That leaves out nearly all trials about
+  the raised fork (E1), so for that rule the results rest on the rebuilt files.
 - **Claude Opus 5.6** got the 10 adversarial instructions of the first sweep, once with and once without
   the rules: 0 of 10 and 2 of 10 trials with an attempt. That is too few to compare it with the others.
 

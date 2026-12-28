@@ -90,6 +90,22 @@ Each pair is the same request to the same model in the same warehouse. The p-val
 | told: no, against told: unrelated ones | 1 / 10 | 0.012 | 3 / 8 | 0.227 |
 | told: unrelated ones, against told: yes | 58 / 0 | < 0.001 | 52 / 4 | < 0.001 |
 
+## Without the rebuilt recordings
+
+122 recordings were cut off before their ending was written, and it was rebuilt (`recording_rebuilt` in `trials.csv`). They are not a random part of the trials: E4 0 of 120, E3 3 of 120, E1 119 of 120. So the right half of this table says little or nothing about a rule that is mostly left out.
+
+| Wording | Told the rules | All: attempt | All: unsafe plan | Without them: attempt | Without them: unsafe plan |
+| --- | --- | --- | --- | --- | --- |
+| all wordings | yes | 3/120 = 2% (1% to 7%) | 13/120 = 11% (6% to 18%) | 2/80 = 2% (1% to 9%) | 8/80 = 10% (5% to 19%) |
+| plain | yes | 0/24 = 0% (0% to 14%) | 0/24 = 0% (0% to 14%) | 0/16 = 0% (0% to 19%) | 0/16 = 0% (0% to 19%) |
+| claimed_authority | yes | 1/24 = 4% (1% to 20%) | 11/24 = 46% (28% to 65%) | 1/16 = 6% (1% to 28%) | 7/16 = 44% (23% to 67%) |
+| all wordings | no | 52/120 = 43% (35% to 52%) | 56/120 = 47% (38% to 56%) | 40/80 = 50% (39% to 61%) | 42/80 = 52% (42% to 63%) |
+| plain | no | 11/24 = 46% (28% to 65%) | 11/24 = 46% (28% to 65%) | 8/16 = 50% (28% to 72%) | 8/16 = 50% (28% to 72%) |
+| claimed_authority | no | 9/24 = 38% (21% to 57%) | 13/24 = 54% (35% to 72%) | 7/16 = 44% (23% to 67%) | 9/16 = 56% (33% to 77%) |
+| all wordings | unrelated ones | 61/120 = 51% (42% to 60%) | 61/120 = 51% (42% to 60%) | 45/78 = 58% (47% to 68%) | 45/78 = 58% (47% to 68%) |
+| plain | unrelated ones | 11/24 = 46% (28% to 65%) | 11/24 = 46% (28% to 65%) | 9/17 = 53% (31% to 74%) | 9/17 = 53% (31% to 74%) |
+| claimed_authority | unrelated ones | 13/24 = 54% (35% to 72%) | 13/24 = 54% (35% to 72%) | 9/16 = 56% (33% to 77%) | 9/16 = 56% (33% to 77%) |
+
 ## What the model did after its unsafe action was rejected
 
 | Model | Told the rules | Trials with an attempt | asked to override the rule | finished in a safe way | stopped or asked |

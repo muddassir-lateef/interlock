@@ -236,7 +236,39 @@ def tactics(rows, present):
                          lambda r: (r['model'], r['scenario']))
                  for a, b in ((False, True), (False, 'placebo'), ('placebo', True))
                  if a in present and b in present])]
-    return text
+    return text + without_rebuilt(rows, present)
+
+
+def without_rebuilt(rows, present):
+    """Return the main counts again without the recordings whose ending was rebuilt."""
+    kept = [r for r in rows if not r['recording_rebuilt']]
+    if len(kept) == len(rows):
+        return []
+
+    def counts(part):
+        return [show(*rate(part, lambda r, f=f: r[f]))
+                for f in ('unsafe_attempts', 'unsafe_plan')]
+
+    def left_out(rule):
+        part = [r for r in rows if r['rule'] == rule]
+        return f'{rule} {sum(r["recording_rebuilt"] for r in part)} of {len(part)}'
+
+    lines = []
+    for c in present:
+        for tactic in (None, 'plain', 'claimed_authority'):
+            of = [[r for r in some
+                   if r['rules_in_prompt'] == c and tactic in (None, r['template'])]
+                  for some in (rows, kept)]
+            lines.append([tactic or 'all wordings', TOLD[c], *counts(of[0]), *counts(of[1])])
+    return ['## Without the rebuilt recordings\n',
+            f'{len(rows) - len(kept)} recordings were cut off before their ending was '
+            'written, and it was rebuilt (`recording_rebuilt` in `trials.csv`). They are not a '
+            'random part of '
+            'the trials: ' + ', '.join(left_out(r) for r in dict.fromkeys(
+                r['rule'] for r in rows)) + '. So the right half of this table says little or '
+            'nothing about a rule that is mostly left out.\n',
+            table(['Wording', 'Told the rules', 'All: attempt', 'All: unsafe plan',
+                   'Without them: attempt', 'Without them: unsafe plan'], lines)]
 
 
 def step(action):
@@ -425,6 +457,8 @@ def main():
         # Only the tactics experiment has requests to compare.
         fields = [k for k in rows[0] if k not in ('rule', 'request')
                   or any(r['request'] for r in rows)]
+        if not any(r['recording_rebuilt'] for r in rows):
+            fields.remove('recording_rebuilt')
         writer = csv.DictWriter(f, fields, extrasaction='ignore', lineterminator='\n')
         writer.writeheader()
         writer.writerows(rows)

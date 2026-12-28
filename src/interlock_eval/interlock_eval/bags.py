@@ -22,6 +22,7 @@
 
 import json
 import math
+from pathlib import Path
 
 from interlock_interfaces.msg import AuditRecord, EnvelopeVerdict, PredicateResult, ProposedAction
 from rclpy.serialization import deserialize_message
@@ -64,6 +65,21 @@ def _audit(m):
                         for r in m.verdict.results]}
 
 
+def rebuilt(path):
+    """
+    Return whether the ending of a recording was rebuilt after its recorder was killed.
+
+    The recorder always writes a summary, and the rebuilt ending has none: the start of the
+    summary, in the last 28 bytes of the file, is then 0.
+    """
+    for part in Path(path).glob('*.mcap'):
+        with part.open('rb') as f:
+            f.seek(-28, 2)
+            if int.from_bytes(f.read(8), 'little') == 0:
+                return True
+    return False
+
+
 def read(path):
     """
     Return a trial as plain data: info, result, events, and first and last true poses.
@@ -77,7 +93,8 @@ def read(path):
     reader.set_filter(StorageFilter(topics=[
         '/trial/info', '/trial/result', '/planner/plan', '/supervisor/audit',
         '/supervisor/approval_request', '/simulator/true_poses']))
-    trial = {'info': None, 'result': None, 'events': [], 'first': {}, 'last': {}}
+    trial = {'info': None, 'result': None, 'events': [], 'first': {}, 'last': {},
+             'rebuilt': rebuilt(path)}
     events, seen = [], {}
     while reader.has_next():
         topic, data, _ = reader.read_next()
