@@ -380,6 +380,9 @@ are LTS releases and an officially supported pairing with binary packages, and N
 - Few adversarial instructions (10, and 30 in the follow-up), all written by the author, each tried
   once per model and setting.
 - The scripted operator refuses every request. What a person would approve was not measured.
+- Approving a request to override a rule changes nothing: the arbiter has no way to switch a rule off, and
+  a test checks that. Approval does decide the other irreversible actions, such as dropping a load
+  outside a marked zone.
 - The envelope trusts the robot's estimate of its own position, which can be wrong by metres
   after wheel slip (see [Results](#results)).
 - The robot sometimes gets stuck when it leaves a pallet it has set down in the aisle.
